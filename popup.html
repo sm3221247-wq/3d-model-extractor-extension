@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Model Sniffer</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="logo-group">
+        <div class="logo-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+            <line x1="12" y1="22.08" x2="12" y2="12"></line>
+          </svg>
+        </div>
+        <div class="title-meta">
+          <h1>3D Model Sniffer</h1>
+          <p id="pageDomain" class="domain-text">Detecting active tab...</p>
+        </div>
+      </div>
+      <div class="badge-counter" id="totalCountBadge">0</div>
+    </header>
+
+    <!-- Controls -->
+    <div class="controls-bar">
+      <div class="filters-scroll" id="filterContainer">
+        <button class="filter-chip active" data-filter="ALL">All</button>
+        <button class="filter-chip" data-filter="GLB">GLB / GLTF</button>
+        <button class="filter-chip" data-filter="OBJ">OBJ</button>
+        <button class="filter-chip" data-filter="STL">STL</button>
+        <button class="filter-chip" data-filter="FBX">FBX</button>
+        <button class="filter-chip" data-filter="USDZ">USDZ</button>
+        <button class="filter-chip" data-filter="JSON">JSON</button>
+        <button class="filter-chip" data-filter="OTHER">Other</button>
+      </div>
+      <div class="action-buttons">
+        <button id="ripCanvasBtn" class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 2px 8px rgba(16,185,129,0.35);" title="Directly extract the 3D model rendered on the canvas/screen">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          Rip from Canvas
+        </button>
+        <button id="rescanBtn" class="btn btn-secondary" title="Rescan DOM & Network Cache">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 4v6h-6"></path>
+            <path d="M1 20v-6h6"></path>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          Rescan
+        </button>
+        <button id="downloadAllBtn" class="btn btn-secondary" title="Download all detected 3D models">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          All
+        </button>
+      </div>
+    </div>
+
+    <!-- Models List Container -->
+    <main class="models-list" id="modelsList">
+      <!-- Cards rendered dynamically -->
+    </main>
+
+    <!-- Empty State -->
+    <div class="empty-state" id="emptyState">
+      <div class="empty-cube-icon">
+        <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#64748b" stroke-width="1.5">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+          <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+          <line x1="12" y1="22.08" x2="12" y2="12"></line>
+        </svg>
+      </div>
+      <h3>Koi 3D Model Detect Nahi Hua</h3>
+      <p>Page pe koi 3D model render hote hi yahan appear hoga.</p>
+      <div class="tips-box">
+        <strong>💡 Pro Tip:</strong>
+        <p>Agar model page open hone se pehle load ho chuka tha, to page ko ek baar <b>Reload</b> karein taaki network stream fresh capture ho sake.</p>
+        <button id="reloadTabBtn" class="btn btn-secondary" style="margin-top: 8px; width: 100%; justify-content: center;">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          Reload Current Tab
+        </button>
+      </div>
+    </div>
+
+    <!-- Status Footer -->
+    <footer class="footer">
+      <div class="sniffer-status">
+        <span class="pulse-dot"></span>
+        <span>Network Sniffer Active</span>
+      </div>
+      <button id="clearBtn" class="clear-link">Clear List</button>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

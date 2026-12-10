@@ -1,0 +1,69 @@
+{
+  "manifest_version": 3,
+  "name": "3D Model Sniffer & Downloader",
+  "version": "1.6.0",
+  "description": "Extract, preview and download any 3D model (GLB, GLTF, OBJ, STL, FBX, USDZ, PLY) with High-Clarity Three.js Studio Inspector.",
+  "permissions": [
+    "webRequest",
+    "storage",
+    "unlimitedStorage",
+    "activeTab",
+    "downloads",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "file:///*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "3D Model Sniffer"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>", "file:///*"],
+      "js": ["inject.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["<all_urls>", "file:///*"],
+      "js": ["content.js"],
+      "world": "ISOLATED",
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "inject.js",
+        "viewer.html",
+        "viewer.js",
+        "three.min.js",
+        "OrbitControls.js",
+        "GLTFLoader.js",
+        "OBJLoader.js",
+        "GLTFExporter.js"
+      ],
+      "matches": ["<all_urls>", "file:///*"]
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

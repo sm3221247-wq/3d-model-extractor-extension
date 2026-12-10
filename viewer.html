@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Studio Inspector & Viewer</title>
+  <!-- Three.js Engine & Loaders (Bundled locally) -->
+  <script src="three.min.js"></script>
+  <script src="OrbitControls.js"></script>
+  <script src="GLTFLoader.js"></script>
+  <script src="OBJLoader.js"></script>
+  <script src="GLTFExporter.js"></script>
+  <style>
+    :root {
+      --bg-dark: #0a0f1d;
+      --bg-panel: #111827;
+      --bg-panel-translucent: rgba(17, 24, 39, 0.9);
+      --border: #1f2937;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --text: #f9fafb;
+      --text-muted: #9ca3af;
+      --success: #10b981;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* Top Studio Bar */
+    header {
+      background-color: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 20;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .badge-format {
+      background: rgba(99, 102, 241, 0.2);
+      color: #818cf8;
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .model-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: #ffffff;
+      max-width: 420px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s ease;
+    }
+    .btn-secondary {
+      background-color: #1f2937;
+      color: var(--text);
+      border: 1px solid #374151;
+    }
+    .btn-secondary:hover {
+      background-color: #374151;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+    }
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #4f46e5, #4338ca);
+    }
+
+    /* Main Workspace */
+    .workspace {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .viewer-area {
+      flex: 1;
+      position: relative;
+      background: radial-gradient(circle at center, #1e293b 0%, #0a0f1d 85%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #threeCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+      cursor: grab;
+    }
+    #threeCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Floating Camera Presets */
+    .cam-presets {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      background: var(--bg-panel-translucent);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px;
+      display: flex;
+      gap: 4px;
+      z-index: 10;
+    }
+    .preset-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .preset-btn:hover, .preset-btn.active {
+      background: #374151;
+      color: #ffffff;
+    }
+
+    /* Floating Bottom Tooldock */
+    .bottom-dock {
+      position: absolute;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--bg-panel-translucent);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--border);
+      border-radius: 30px;
+      padding: 6px 18px;
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      z-index: 10;
+    }
+    .dock-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .dock-group input[type="range"] {
+      width: 80px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .dock-divider {
+      width: 1px;
+      height: 18px;
+      background-color: var(--border);
+    }
+
+    /* Right Inspection Sidebar */
+    .inspector-sidebar {
+      width: 280px;
+      background-color: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 15;
+      overflow-y: auto;
+    }
+    .sidebar-section {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-section h3 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--accent);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .stat-label {
+      color: var(--text-muted);
+    }
+    .stat-value {
+      font-weight: 600;
+      color: #ffffff;
+      font-family: monospace;
+    }
+    .color-picker-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .color-swatch {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+    }
+    .color-swatch.active {
+      border-color: #ffffff;
+      transform: scale(1.1);
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+
+    /* Notice Overlay for Metadata / Missing Geometry */
+    .notice-card-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 15, 29, 0.88);
+      backdrop-filter: blur(10px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      padding: 24px;
+      text-align: center;
+    }
+    .notice-card {
+      background: #111827;
+      border: 1px solid #374151;
+      border-radius: 12px;
+      padding: 28px;
+      max-width: 480px;
+      width: 100%;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.7);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .notice-icon {
+      font-size: 36px;
+    }
+    .notice-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #f9fafb;
+    }
+    .notice-text {
+      font-size: 13px;
+      color: #9ca3af;
+      line-height: 1.5;
+    }
+    .stats-pills-row {
+      display: flex;
+      gap: 10px;
+      margin: 6px 0;
+    }
+    .stat-pill {
+      background: rgba(99, 102, 241, 0.15);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 12px;
+      color: #818cf8;
+      font-weight: 600;
+    }
+    .stat-pill strong {
+      color: #ffffff;
+      margin-left: 4px;
+    }
+    .notice-btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 100%;
+      margin-top: 6px;
+    }
+    .notice-btn-group .btn {
+      justify-content: center;
+      padding: 10px 16px;
+      font-size: 13px;
+    }
+    .drop-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(8px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 2px dashed var(--accent);
+      z-index: 50;
+      color: #ffffff;
+      gap: 12px;
+    }
+
+    /* Footer */
+    footer {
+      background-color: #0b1120;
+      border-top: 1px solid var(--border);
+      padding: 8px 20px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .url-text {
+      max-width: 75%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: monospace;
+      color: #6ee7b7;
+    }
+    .loading-spinner {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      color: #818cf8;
+      font-size: 13px;
+      font-weight: 600;
+      z-index: 30;
+    }
+    .spinner-ring {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(99, 102, 241, 0.3);
+      border-top-color: #818cf8;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <!-- Header -->
+  <header>
+    <div class="header-left">
+      <span class="badge-format" id="formatTag">3D</span>
+      <h1 class="model-title" id="modelTitle">Three.js Studio Inspector</h1>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-secondary" id="snapshotBtn" title="Take HD Screenshot">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+        HD Snapshot
+      </button>
+      <button class="btn btn-secondary" id="openFileBtn" title="Load local OBJ or GLB file">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        Open File
+      </button>
+      <input type="file" id="localFileInput" accept=".glb,.gltf,.obj,.json,.ply,.stl" style="display: none;">
+      <button class="btn btn-primary" id="downloadGlbBtn" title="Export as GLB (Binary glTF with embedded textures)">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+          <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+          <line x1="12" y1="22.08" x2="12" y2="12"></line>
+        </svg>
+        Download GLB (Textures)
+      </button>
+      <button class="btn btn-secondary" id="downloadBtn" title="Export as Wavefront OBJ">
+        OBJ
+      </button>
+      <button class="btn btn-secondary" id="downloadJsonBtn" title="Export as Three.js Object3D / BufferGeometry JSON">
+        JSON
+      </button>
+      <button class="btn btn-secondary" id="downloadStlBtn" title="Export as STL for 3D Printing">
+        STL (Print)
+      </button>
+      <button class="btn btn-secondary" id="downloadPlyBtn" title="Export as PLY Polygon format">
+        PLY
+      </button>
+      <button class="btn btn-secondary" id="downloadTexBtn" title="Download Extracted Diffuse Texture (PNG)" style="display: none;">
+        Texture (PNG)
+      </button>
+    </div>
+  </header>
+
+  <!-- Workspace -->
+  <div class="workspace">
+    <!-- Camera Viewpoint Presets -->
+    <div class="cam-presets">
+      <button class="preset-btn active" id="btnIso">Iso</button>
+      <button class="preset-btn" id="btnFront">Front</button>
+      <button class="preset-btn" id="btnSide">Side</button>
+      <button class="preset-btn" id="btnTop">Top</button>
+    </div>
+
+    <!-- Center 3D Viewport -->
+    <main class="viewer-area" id="viewerArea">
+      <canvas id="threeCanvas"></canvas>
+
+      <div class="loading-spinner" id="loadingSpinner">
+        <div class="spinner-ring"></div>
+        <span id="spinnerText">Loading 3D Mesh...</span>
+      </div>
+
+      <!-- Notice Card Overlay (Metadata, Image Preview or Rip Prompt) -->
+      <div class="notice-card-overlay" id="noticeOverlay">
+        <div class="notice-card">
+          <div class="notice-icon" id="noticeIcon">🤖</div>
+          <div class="notice-title" id="noticeTitle">Meshy Model Stats Detected</div>
+          <div class="notice-text" id="noticeText">
+            Yeh file (<code>model.json</code>) sirf statistics metadata hai jisme 3D mesh geometry include nahi hai. Asli 3D Robot model active page ke WebGL Canvas me chal raha hai.
+          </div>
+          <div id="noticeExtraContent" style="display: none; margin: 8px 0;"></div>
+          <div class="stats-pills-row" id="noticeStatsRow">
+            <span class="stat-pill">Faces: <strong id="noticeFaces">-</strong></span>
+            <span class="stat-pill">Vertices: <strong id="noticeVerts">-</strong></span>
+          </div>
+          <div class="notice-btn-group">
+            <button class="btn btn-primary" id="btnExtractActiveCanvas">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+              ⚡ Extract 3D Robot from WebGL Canvas
+            </button>
+            <button class="btn btn-secondary" id="noticeOpenFileBtn">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              Open Local .glb / .obj File
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drag & Drop overlay -->
+      <div class="drop-overlay" id="dropOverlay">
+        <h3>Drop .glb or .obj file here</h3>
+        <p>Instant studio preview</p>
+      </div>
+
+      <!-- Bottom Dock Controls -->
+      <div class="bottom-dock">
+        <div class="dock-group">
+          <label><input type="checkbox" id="autoRotateToggle" checked> Turntable</label>
+          <input type="range" id="turntableSpeed" min="0.2" max="3.0" step="0.2" value="1.0" title="Turntable Speed" style="width: 50px;">
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label><input type="checkbox" id="textureToggle" checked> Texture</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label title="Invert texture vertically"><input type="checkbox" id="dockFlipYToggle"> Flip Y</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label><input type="checkbox" id="wireframeToggle"> Wireframe</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label><input type="checkbox" id="gridToggle"> Floor Grid</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label><input type="checkbox" id="axesToggle"> Axes</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <label><input type="checkbox" id="bboxToggle"> Bounds</label>
+        </div>
+        <div class="dock-divider"></div>
+        <div class="dock-group">
+          <span>Brightness</span>
+          <input type="range" id="exposureSlider" min="0.2" max="3.0" step="0.1" value="1.2">
+        </div>
+        <div class="dock-divider"></div>
+        <button class="btn btn-secondary" id="resetCamBtn" style="padding: 3px 8px; font-size: 10px;">Reset View</button>
+      </div>
+    </main>
+
+    <!-- Inspection Sidebar -->
+    <aside class="inspector-sidebar">
+      <div class="sidebar-section">
+        <h3>Mesh Metrics</h3>
+        <div class="stat-row">
+          <span class="stat-label">Model Format</span>
+          <span class="stat-value" id="statFormat">-</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Triangles (Faces)</span>
+          <span class="stat-value" id="statTriangles" style="color: #60a5fa;">-</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Vertices</span>
+          <span class="stat-value" id="statVertices" style="color: #34d399;">-</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Texture Map</span>
+          <span class="stat-value" id="statTexture" style="color: #a78bfa;">Detecting...</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Status</span>
+          <span class="stat-value" id="statStatus" style="color: #34d399;">Ready</span>
+        </div>
+      </div>
+
+      <!-- Shading & Lighting Modes -->
+      <div class="sidebar-section">
+        <h3>Lighting & Shading Mode</h3>
+        <div class="mode-btn-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px;">
+          <button class="btn btn-secondary mode-btn active" id="modeUnlitBtn" title="Pure Model Texture & Color without lights or dark shadows" style="padding: 6px 8px; font-size: 11px; justify-content: center;">
+            ☀️ Unlit (Pure)
+          </button>
+          <button class="btn btn-secondary mode-btn" id="modePbrBtn" title="Studio 3-Point PBR Lighting" style="padding: 6px 8px; font-size: 11px; justify-content: center;">
+            💡 Studio PBR
+          </button>
+          <button class="btn btn-secondary mode-btn" id="modeClayBtn" title="Sculptor Clay Shading" style="padding: 6px 8px; font-size: 11px; justify-content: center;">
+            🗿 MatCap Clay
+          </button>
+          <button class="btn btn-secondary mode-btn" id="modeNormalBtn" title="Surface Normal Vectors" style="padding: 6px 8px; font-size: 11px; justify-content: center;">
+            🌈 Normals
+          </button>
+        </div>
+
+        <div id="lightingControlsContainer">
+          <div class="control-row" style="margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+              <span class="stat-label">Light Angle (Orbit)</span>
+              <span class="stat-value" id="lightAngleVal">45°</span>
+            </div>
+            <input type="range" id="lightAngleSlider" min="0" max="360" step="5" value="45" style="width: 100%; accent-color: var(--accent); cursor: pointer;">
+          </div>
+
+          <div class="control-row" style="margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+              <span class="stat-label">Key Light Intensity</span>
+              <span class="stat-value" id="keyLightVal">1.2</span>
+            </div>
+            <input type="range" id="keyLightSlider" min="0" max="3.0" step="0.1" value="1.2" style="width: 100%; accent-color: var(--accent); cursor: pointer;">
+          </div>
+
+          <div class="control-row" style="margin-bottom: 10px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+              <span class="stat-label">Ambient / Fill Light</span>
+              <span class="stat-value" id="ambientLightVal">0.8</span>
+            </div>
+            <input type="range" id="ambientLightSlider" min="0" max="2.0" step="0.1" value="0.8" style="width: 100%; accent-color: var(--accent); cursor: pointer;">
+          </div>
+        </div>
+      </div>
+
+      <!-- Material & Texture Customization -->
+      <div class="sidebar-section">
+        <h3>Material & Texture</h3>
+        <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 8px;">Model Color Tint</div>
+        <div class="color-picker-row" id="modelColorPicker">
+          <div class="color-swatch active" data-color="#ffffff" style="background: #ffffff;" title="Original White/Silver"></div>
+          <div class="color-swatch" data-color="#93c5fd" style="background: #93c5fd;" title="Cyber Cyan"></div>
+          <div class="color-swatch" data-color="#fcd34d" style="background: #fcd34d;" title="Gold Metallic"></div>
+          <div class="color-swatch" data-color="#f87171" style="background: #f87171;" title="Crimson Red"></div>
+          <div class="color-swatch" data-color="#34d399" style="background: #34d399;" title="Emerald Green"></div>
+          <div class="color-swatch" data-color="#475569" style="background: #475569;" title="Dark Gunmetal"></div>
+        </div>
+
+        <div class="control-row" style="margin-top: 12px; margin-bottom: 8px;">
+          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+            <span class="stat-label">Roughness</span>
+            <span class="stat-value" id="roughnessVal">0.4</span>
+          </div>
+          <input type="range" id="roughnessSlider" min="0.0" max="1.0" step="0.05" value="0.4" style="width: 100%; accent-color: var(--accent); cursor: pointer;">
+        </div>
+
+        <div class="control-row" style="margin-bottom: 8px;">
+          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px;">
+            <span class="stat-label">Metalness</span>
+            <span class="stat-value" id="metalnessVal">0.2</span>
+          </div>
+          <input type="range" id="metalnessSlider" min="0.0" max="1.0" step="0.05" value="0.2" style="width: 100%; accent-color: var(--accent); cursor: pointer;">
+        </div>
+
+        <div class="control-row" style="margin-top: 10px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
+          <label style="cursor: pointer; display: flex; align-items: center; gap: 6px; color: var(--text-muted);">
+            <input type="checkbox" id="flipYToggle"> Flip Texture (Vertical Y)
+          </label>
+        </div>
+
+        <div id="textureThumbnailSection" style="display: none; margin-top: 10px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 8px; border: 1px solid var(--border);">
+          <div style="font-size: 11px; color: #a78bfa; font-weight: 600; margin-bottom: 6px;">Extracted Texture Map</div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <img id="textureThumbnailImg" src="" style="width: 52px; height: 52px; border-radius: 6px; border: 1px solid #4f46e5; object-fit: contain; background: #000;">
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <span id="textureResolutionText" style="font-size: 10px; color: #94a3b8; font-family: monospace;">Texture Active</span>
+              <button class="btn btn-secondary" id="sideDownloadTexBtn" style="padding: 3px 8px; font-size: 10px;">Download PNG</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <h3>Studio Background</h3>
+        <div class="color-picker-row" id="bgColorPicker">
+          <div class="color-swatch active" data-bg="radial-gradient(circle at center, #1e293b 0%, #0a0f1d 85%)" style="background: #1e293b;" title="Deep Slate"></div>
+          <div class="color-swatch" data-bg="#000000" style="background: #000000;" title="Pure Black"></div>
+          <div class="color-swatch" data-bg="#f8fafc" style="background: #f8fafc;" title="Studio White"></div>
+          <div class="color-swatch" data-bg="#0f172a" style="background: #0f172a;" title="Dark Blue"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-section">
+        <h3>Tips</h3>
+        <p style="font-size: 11px; color: #94a3b8; line-height: 1.5;">
+          • <b>Left Click + Drag:</b> Rotate 360°<br>
+          • <b>Right Click + Drag:</b> Pan camera<br>
+          • <b>Mouse Wheel:</b> Zoom in / out<br>
+          • Aap kisi bhi <b>.glb</b> ya <b>.obj</b> file ko yahan drag-and-drop karke bhi dekh sakte hain!
+        </p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Footer -->
+  <footer>
+    <div class="url-text" id="urlDisplay">Ready</div>
+    <div>Three.js Studio Engine &bull; Antigravity</div>
+  </footer>
+
+  <script src="viewer.js"></script>
+</body>
+</html>
