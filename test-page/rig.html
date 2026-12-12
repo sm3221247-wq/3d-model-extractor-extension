@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rig and material test</title>
+<p>Preview 3D should show a bending box, two bones and two clips. Export GLB and reopen it to check playback and PBR maps.</p>
+<script src="../three.min.js"></script>
+<script>
+  const scene = new THREE.Scene();
+  const renderer = new THREE.WebGLRenderer();
+  document.body.appendChild(renderer.domElement);
+  const camera = new THREE.PerspectiveCamera(45, 2, 0.1, 10);
+  camera.position.z = 4;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
+  const geometry = new THREE.BoxGeometry(0.6, 2, 0.6, 1, 6, 1);
+  const indices = [], weights = [];
+  const positions = geometry.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    const weight = Math.max(0, positions.getY(i));
+    indices.push(0, weight > 0 ? 1 : 0, 0, 0);
+    weights.push(1 - weight, weight, 0, 0);
+  }
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+  geometry.setAttribute('uv2', geometry.attributes.uv.clone());
+  geometry.computeTangents();
+
+  function texture(color) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 8, 8);
+    return new THREE.CanvasTexture(canvas);
+  }
+  const material = new THREE.MeshStandardMaterial({
+    skinning: true, map: texture('#4cb5fd'), normalMap: texture('#8080ff'),
+    metalness: 0.5, metalnessMap: texture('#000086'), roughnessMap: texture('#00aa00'),
+    aoMap: texture('#ffffff'), emissive: 0x222222, emissiveMap: texture('#001122')
+  });
+  const mesh = new THREE.SkinnedMesh(geometry, material);
+  const base = new THREE.Bone(), tip = new THREE.Bone();
+  base.name = 'Base';
+  tip.name = 'Tip';
+  mesh.add(base);
+  base.add(tip);
+  mesh.bind(new THREE.Skeleton([base, tip]));
+  scene.add(mesh);
+  scene.animations = [1, -1].map(direction => new THREE.AnimationClip(
+    direction > 0 ? 'Left' : 'Right', 2, [
+      new THREE.QuaternionKeyframeTrack('Tip.quaternion', [0, 1, 2],
+        [0, 0, 0, 1, 0, 0, 0.6 * direction, 0.8, 0, 0, 0, 1])
+    ]));
+  const mixer = new THREE.AnimationMixer(scene);
+  mixer.clipAction(scene.animations[0]).play();
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    mixer.update(clock.getDelta());
+    renderer.render(scene, camera);
+  });
+</script>

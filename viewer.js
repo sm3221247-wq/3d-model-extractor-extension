@@ -119,14 +119,66 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentAsset = null;
   let isWireframe = false;
   let currentShadingMode = 'unlit'; // Default to Unlit: model without lights/shadows
-  let currentModelColor = 0xffffff;
-  let currentRoughness = 0.4;
-  let currentMetalness = 0.2;
+  let currentModelColor = null;
+  let currentRoughness = null;
+  let currentMetalness = null;
   let currentTurntableSpeed = 1.0;
   let isTextureEnabled = true;
   let isFlipY = false; // WebGL / glTF models use standard non-inverted UV mapping
   let currentTextureDataUrl = null;
   let currentTextureObject = null;
+
+  const animationPanel = document.getElementById('animationPanel');
+  const clipSelect = document.getElementById('clipSelect');
+  const playBtn = document.getElementById('playBtn');
+  const clock = new THREE.Clock();
+  let mixer = null;
+  let action = null;
+  let clips = [];
+
+  function selectClip() {
+    mixer.stopAllAction();
+    action = mixer.clipAction(clips[clipSelect.selectedIndex]).play();
+    playBtn.textContent = 'Pause';
+  }
+  clipSelect.addEventListener('change', selectClip);
+  playBtn.addEventListener('click', () => {
+    action.paused = !action.paused;
+    playBtn.textContent = action.paused ? 'Play' : 'Pause';
+  });
+
+  function prepareAnimation(asset) {
+    mixer?.stopAllAction();
+    const unique = new Map();
+    const bones = new Set();
+    asset.traverse(node => {
+      if (node.isSkinnedMesh) node.skeleton.bones.forEach(bone => bones.add(bone));
+      for (const clip of node.animations || []) unique.set(clip.uuid, clip);
+    });
+    clips = [];
+    for (const clip of unique.values()) {
+      const tracks = clip.tracks.filter(track => {
+        let binding;
+        try {
+          binding = THREE.PropertyBinding.parseTrackName(track.name);
+        } catch {
+          return false;
+        }
+        const node = THREE.PropertyBinding.findNode(asset, binding.nodeName);
+        if (!node || !['position','quaternion','scale','morphTargetInfluences'].includes(binding.propertyName)) return false;
+        if (binding.objectName === 'bones') return !!node.skeleton?.getBoneByName(binding.objectIndex);
+        if (binding.propertyIndex !== undefined && binding.propertyName !== 'morphTargetInfluences') return false;
+        return !binding.objectName && node[binding.propertyName] !== undefined;
+      });
+      if (tracks.length) clips.push(new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode));
+    }
+    document.getElementById('rigInfo').textContent = bones.size + ' bones · ' + clips.length + ' clips';
+    animationPanel.hidden = !clips.length;
+    clipSelect.replaceChildren(...clips.map((clip, i) => new Option(clip.name || 'Clip ' + (i + 1), i)));
+    mixer = clips.length ? new THREE.AnimationMixer(asset) : null;
+    action = null;
+    if (mixer) selectClip();
+  }
 
   // Resize handler
   window.addEventListener('resize', () => {
@@ -140,6 +192,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Render loop
   function animate() {
     requestAnimationFrame(animate);
+    const delta = clock.getDelta();
+    mixer?.update(Math.min(delta, 0.1));
 
     if (autoRotateToggle.checked && currentModelGroup) {
       currentModelGroup.rotation.y += 0.006 * currentTurntableSpeed;
@@ -209,10 +263,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (child.isMesh) {
               if (!child._origMaterial) child._origMaterial = child.material;
               child._origTexture = tex;
-              if (child.material) {
-                child.material.map = isTextureEnabled ? tex : null;
-                child.material.needsUpdate = true;
-              }
             }
           });
           applyShadingMode(currentShadingMode);
@@ -249,6 +299,7 @@ document.addEventListener('DOMContentLoaded', () => {
     statTexture.textContent = 'None';
     // Fit a wrapper to the viewport while keeping the imported transforms intact.
     currentAsset = object;
+    prepareAnimation(object);
     const pivot = new THREE.Group();
     pivot.add(currentAsset);
     object = new THREE.Group();
@@ -331,13 +382,15 @@ document.addEventListener('DOMContentLoaded', () => {
     let foundTexture = null;
     object.traverse((child) => {
       if (child.isMesh && child.material) {
-        const m = child.material;
-        if (m.map && m.map.image) foundTexture = m.map;
+        for (const m of [child.material].flat()) {
+          if (m.map?.image) foundTexture = m.map;
+        }
       }
     });
 
     if (foundTexture) {
       currentTextureObject = foundTexture;
+      statTexture.textContent = "Embedded";
       if (foundTexture.image && foundTexture.image.src) {
         currentTextureDataUrl = foundTexture.image.src;
         updateTextureUI(foundTexture.image.src, foundTexture.image.width || 1024, foundTexture.image.height || 1024);
@@ -375,28 +428,32 @@ document.addEventListener('DOMContentLoaded', () => {
       const snapshot = await readLiveScene(sourceTabId, percent => {
         spinnerText.textContent = 'Loading geometry · ' + percent + '%';
       });
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(snapshot.positions, 3));
-      geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1));
-      if (snapshot.uvs.length) geometry.setAttribute('uv', new THREE.BufferAttribute(snapshot.uvs, 2));
-      const mesh = asMesh(geometry);
-      let textureFailed = false;
-      if (snapshot.texture && /^(data:image\/|https?:)/i.test(snapshot.texture)) {
-        spinnerText.textContent = 'Loading texture…';
-        try {
-          const texture = await new THREE.TextureLoader().loadAsync(snapshot.texture);
-          texture.flipY = Boolean(snapshot.flipY);
-          texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-          texture.encoding = THREE.sRGBEncoding;
-          mesh.material.map = texture;
-        } catch {
-          textureFailed = true;
+      let mesh, textureFailed = false;
+      if (snapshot.graph) {
+        mesh = await restoreScene(snapshot);
+      } else {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(snapshot.positions, 3));
+        geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1));
+        if (snapshot.uvs.length) geometry.setAttribute('uv', new THREE.BufferAttribute(snapshot.uvs, 2));
+        mesh = asMesh(geometry);
+        if (snapshot.texture && /^(data:image\/|https?:)/i.test(snapshot.texture)) {
+          spinnerText.textContent = 'Loading texture…';
+          try {
+            const texture = await new THREE.TextureLoader().loadAsync(snapshot.texture);
+            texture.flipY = Boolean(snapshot.flipY);
+            texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+            texture.encoding = THREE.sRGBEncoding;
+            mesh.material.map = texture;
+          } catch {
+            textureFailed = true;
+          }
         }
       }
       const name = 'Scene_' + Date.now() + '.glb';
-      attachModel(mesh, 'Live mesh', name);
+      attachModel(mesh, snapshot.graph ? 'Three.js scene' : 'Live mesh', name);
       if (textureFailed) statTexture.textContent = 'Texture unavailable';
-      handleFlipYChange(Boolean(snapshot.flipY));
+      handleFlipYChange(Boolean(snapshot.graph ? currentTextureObject?.flipY : snapshot.flipY));
       autoRotateToggle.checked = false;
       btnFront.click();
       camera.position.z = 5.3 / Math.min(1, camera.aspect);
@@ -441,7 +498,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const header = decoder.decode(buffer.slice(0, 100)).trim();
     if (header.startsWith('glTF') || format === 'GLTF' || format === 'GLB' || format === 'VRM') {
       return new Promise((resolve, reject) => {
-        new THREE.GLTFLoader().setDRACOLoader(draco).parse(buffer, base, gltf => resolve(gltf.scene || gltf.scenes[0]), reject);
+        new THREE.GLTFLoader().setDRACOLoader(draco).parse(buffer, base, gltf => {
+          const asset = gltf.scene || gltf.scenes[0];
+          asset.animations = gltf.animations;
+          resolve(asset);
+        }, reject);
       });
     }
     if (format === 'DRC') {
@@ -536,46 +597,79 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Interactive Shading & Lighting Modes
+  function mapMaterials(material, transform) {
+    return Array.isArray(material) ? material.map(transform) : transform(material);
+  }
+
   function applyShadingMode(mode) {
     currentShadingMode = mode;
     if (!currentModelGroup) return;
-
-    currentModelGroup.traverse((child) => {
-      if (child.isMesh) {
-        if (!child._origMaterial) child._origMaterial = child.material;
-        const origMap = (isTextureEnabled && (child._origTexture || (child._origMaterial && child._origMaterial.map))) || null;
-        const hasVertexColors = Boolean(child.geometry && child.geometry.attributes && child.geometry.attributes.color);
-        const meshColor = origMap ? 0xffffff : currentModelColor;
-
-        if (mode === 'unlit') {
-          // Pure model geometry without lighting calculations or dark shadow artifacts
-          child.material = new THREE.MeshBasicMaterial({
-            color: meshColor,
-            map: origMap,
-            vertexColors: hasVertexColors,
-            wireframe: isWireframe
-          });
-        } else if (mode === 'pbr') {
-          child.material = new THREE.MeshStandardMaterial({
-            color: meshColor,
-            map: origMap,
-            vertexColors: hasVertexColors,
-            roughness: currentRoughness,
-            metalness: currentMetalness,
-            wireframe: isWireframe
-          });
-        } else if (mode === 'clay') {
-          child.material = new THREE.MeshLambertMaterial({
-            color: 0xd1d5db,
-            wireframe: isWireframe
-          });
-        } else if (mode === 'normals') {
-          child.material = new THREE.MeshNormalMaterial({
-            wireframe: isWireframe
-          });
-        }
+    currentModelGroup.traverse(child => {
+      if (!child.isMesh) return;
+      if (child.material !== child._origMaterial) {
+        mapMaterials(child.material, material => material.dispose());
       }
+      child.material = mapMaterials(child._origMaterial, original => {
+        const map = isTextureEnabled ? child._origTexture || original.map : null;
+        const color = currentModelColor ?? original.color ?? 0xffffff;
+        let material;
+        if (mode === 'pbr') {
+          material = original.isMeshStandardMaterial ? original.clone() : new THREE.MeshStandardMaterial();
+          material.map = map || null;
+          material.color.set(color);
+          material.roughness = currentRoughness ?? original.roughness ?? 0.4;
+          material.metalness = currentMetalness ?? original.metalness ?? 0.2;
+        } else if (mode === 'unlit') {
+          material = new THREE.MeshBasicMaterial({ color, map: map || null });
+        } else if (mode === 'clay') {
+          material = new THREE.MeshLambertMaterial({ color: 0xd1d5db });
+        } else {
+          material = new THREE.MeshNormalMaterial();
+        }
+        material.side = original.side;
+        material.wireframe = isWireframe;
+        material.skinning = !!child.isSkinnedMesh;
+        material.morphTargets = !!child.morphTargetInfluences;
+        material.morphNormals = !!child.geometry.morphAttributes.normal;
+        if (mode === 'pbr' || mode === 'unlit') {
+          material.vertexColors = !!child.geometry.attributes.color;
+          material.transparent = original.transparent;
+          material.opacity = original.opacity;
+          material.alphaTest = original.alphaTest;
+        }
+        return material;
+      });
     });
+  }
+
+  // r128 reads scene data synchronously, then encodes the GLB asynchronously.
+  function withAssetMaterials(asset, serialize, pack = false) {
+    const previews = new Map();
+    const paused = action?.paused;
+    const time = action?.time;
+    try {
+      action?.stop();
+      asset.updateMatrixWorld(true);
+      asset.traverse(child => {
+        if (!child.isMesh) return;
+        previews.set(child, child.material);
+        child.material = mapMaterials(child._origMaterial, original => {
+          const material = original.clone();
+          if (child._origTexture) material.map = child._origTexture;
+          if (pack) packMetalRough(material);
+          return material;
+        });
+      });
+      return serialize();
+    } finally {
+      for (const [child, material] of previews) child.material = material;
+      if (action) {
+        action.play();
+        action.time = time;
+        action.paused = paused;
+        mixer.update(0);
+      }
+    }
   }
 
   // Shading Mode Buttons
@@ -867,20 +961,24 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const exporter = new THREE.GLTFExporter();
-    exporter.parse(
-      sceneObject,
-      (glbBuffer) => {
-        const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      },
-      { binary: true, embedImages: true }
-    );
+    try {
+      withAssetMaterials(sceneObject, () => exporter.parse(
+        sceneObject,
+        (glbBuffer) => {
+          const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        },
+        { binary: true, embedImages: true, animations: clips, onlyVisible: false }
+      ), true);
+    } catch (error) {
+      showError("GLB export failed: " + error.message);
+    }
   }
 
   function exportSceneToJSON(sceneObject, fileName = 'model.json') {
@@ -889,7 +987,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     try {
-      const json = sceneObject.toJSON();
+      const json = withAssetMaterials(sceneObject, () => sceneObject.toJSON());
       const jsonString = JSON.stringify(json, null, 2);
       const blob = new Blob([jsonString], { type: 'application/json' });
       const a = document.createElement('a');

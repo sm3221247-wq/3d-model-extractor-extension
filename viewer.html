@@ -568,6 +568,15 @@
         </div>
       </div>
 
+      <div class="sidebar-section">
+        <h3>Rig &amp; animation</h3>
+        <div class="stat-value" id="rigInfo">No model loaded</div>
+        <div id="animationPanel" hidden>
+          <select id="clipSelect" aria-label="Animation clip" style="width:100%; margin:10px 0; padding:6px; background:#1e293b; color:white"></select>
+          <button class="btn btn-secondary" id="playBtn">Pause</button>
+        </div>
+      </div>
+
       <!-- Shading & Lighting Modes -->
       <div class="sidebar-section">
         <h3>Lighting & Shading Mode</h3>
@@ -689,6 +698,7 @@
   </footer>
 
   <script src="capture.js"></script>
+  <script src="scene.js"></script>
   <script src="viewer.js"></script>
 </body>
 </html>

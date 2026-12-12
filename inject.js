@@ -13,7 +13,7 @@
       try {
         const item = e.detail;
         if (!item) return;
-        if (item.isWebGLRenderer) {
+        if (item.isWebGLRenderer || item.isWebGPURenderer) {
           window.__SNIFFER_THREE_RENDERERS__.add(item);
           window.__SNIFFER_THREE_RENDERER__ = item;
           const origRender = item.render;
@@ -42,7 +42,7 @@
   const origGetContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function(type, attributes) {
     const ctx = origGetContext.apply(this, arguments);
-    if (ctx && (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl')) {
+    if (ctx && (type === 'webgpu' || type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl')) {
       window.__SNIFFER_CANVASES__.add(this);
       this._snifferGl = ctx;
       ctx._snifferCanvas = this;

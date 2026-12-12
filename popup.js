@@ -62,7 +62,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     const url = new URL(tab.url);
     isMeshy = /(^|\.)meshy\.ai$/i.test(url.hostname);
     if (isMeshy) {
-      document.getElementById('liveScene').hidden = false;
       ripCanvasBtn.hidden = true;
       ripCanvasBtn.style.display = 'none';
     }

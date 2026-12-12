@@ -172,6 +172,12 @@ function inPageDirectRip(transferId) {
   }
 
   const candidateScenes = [];
+  const externalClips = new Map();
+  function addAsset(asset) {
+    if (!isThree(asset?.scene)) return;
+    addCandidate(asset.scene);
+    if (Array.isArray(asset.animations)) externalClips.set(asset.scene, asset.animations);
+  }
   function addCandidate(cand) {
     if (!cand || !isThree(cand)) return;
     let r = cand;
@@ -188,11 +194,11 @@ function inPageDirectRip(transferId) {
         addCandidate(val);
         return;
       }
-      if (isThree(val.scene)) addCandidate(val.scene);
+      addAsset(val);
       if (isThree(val.current)) addCandidate(val.current);
       if (isThree(val.model)) addCandidate(val.model);
       if (isThree(val.object)) addCandidate(val.object);
-      if (val.gltf && isThree(val.gltf.scene)) addCandidate(val.gltf.scene);
+      addAsset(val.gltf);
       if (val.state && isThree(val.state.scene)) addCandidate(val.state.scene);
     }
 
@@ -282,10 +288,11 @@ function inPageDirectRip(transferId) {
   }
 
   // 3. Window Globals
-  for (const n of ['scene', 'threeScene', '__THREE__', 'viewer', 'app', 'editor', 'three']) {
+  for (const n of ['scene', 'threeScene', '__THREE__', 'viewer', 'app', 'editor', 'three', 'gltf']) {
     if (window[n]) {
-      let g = window[n].scene || window[n];
-      addCandidate(g);
+      addAsset(window[n]);
+      addAsset(window[n].gltf);
+      addCandidate(window[n]);
     }
   }
 
@@ -393,6 +400,125 @@ function inPageDirectRip(transferId) {
       if (/^(shadow|ground|floor|grid|backdrop|outline|collider|depth)([_ .-]|$)/i.test(node.name)) return;
       candidateMeshes.push(node);
     });
+
+    // Keep local transforms, skin and material boundaries for the inspector.
+    // Binary attributes share the same chunked transfer as static snapshots.
+    function captureGraph() {
+      const nodes = new Set();
+      function include(node) {
+        while (node && !nodes.has(node)) {
+          nodes.add(node);
+          if (node === scene) break;
+          node = node.parent;
+        }
+      }
+      for (const mesh of candidateMeshes) {
+        include(mesh);
+        mesh.skeleton?.bones.forEach(include);
+      }
+      const parts = [];
+      let offset = 0;
+      function attribute(attr) {
+        let array = attr.array;
+        if (attr.isInterleavedBufferAttribute) {
+          array = new array.constructor(attr.count * attr.itemSize);
+          for (let i = 0; i < attr.count; i++) {
+            const start = i * attr.data.stride + attr.offset;
+            array.set(attr.array.subarray(start, start + attr.itemSize), i * attr.itemSize);
+          }
+        }
+        const padding = (4 - offset % 4) % 4;
+        if (padding) parts.push(new Uint8Array(padding));
+        offset += padding;
+        const entry = { offset, length: array.length, type: array.constructor.name,
+          size: attr.itemSize, normalized: attr.normalized, name: attr.name };
+        offset += array.byteLength;
+        parts.push(array);
+        return entry;
+      }
+
+      const geometries = new Map(), materials = new Map(), textures = new Map();
+      const slots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'];
+      function materialId(mat) {
+        if (materials.has(mat)) return materials.get(mat).id;
+        const maps = {};
+        for (const slot of slots) {
+          const tex = mat[slot];
+          if (!tex?.image) continue;
+          if (!textures.has(tex)) {
+            const image = extractImageAsDataUrl(tex.image);
+            if (!image?.startsWith('data:image/')) continue;
+            textures.set(tex, { id: textures.size, image, flipY: tex.flipY,
+              offset: tex.offset.toArray(), repeat: tex.repeat.toArray(), center: tex.center.toArray(),
+              rotation: tex.rotation, wrapS: tex.wrapS, wrapT: tex.wrapT });
+          }
+          maps[slot] = textures.get(tex).id;
+        }
+        const id = materials.size;
+        materials.set(mat, { id, maps, name: mat.name, color: mat.color?.toArray(),
+          emissive: mat.emissive?.toArray(), emissiveIntensity: mat.emissiveIntensity,
+          normalScale: mat.normalScale?.toArray(), aoMapIntensity: mat.aoMapIntensity,
+          metalness: mat.metalness, roughness: mat.roughness, side: mat.side,
+          opacity: mat.opacity, transparent: mat.transparent, alphaTest: mat.alphaTest,
+          vertexColors: mat.vertexColors });
+        return id;
+      }
+
+      let facesCount = 0;
+      const selected = new Set(candidateMeshes);
+      const clips = new Map();
+      const objects = Array.from(nodes, node => {
+        const item = { uuid: node.uuid, name: node.name, bone: node.isBone,
+          parent: nodes.has(node.parent) ? node.parent.uuid : null, matrix: node.matrix.toArray() };
+        for (const clip of [...(node.animations || []), ...(externalClips.get(node) || [])]) {
+          if (clip?.toJSON && !clips.has(clip.uuid)) clips.set(clip.uuid, clip.toJSON());
+        }
+        if (!selected.has(node)) return item;
+        const g = node.geometry;
+        facesCount += (g.index || g.attributes.position).count / 3;
+        if (!geometries.has(g)) {
+          const attributes = {}, morph = {};
+          for (const key of ['position','normal','tangent','uv','uv1','uv2','color','skinIndex','skinWeight']) {
+            if (g.attributes[key]) attributes[key] = attribute(g.attributes[key]);
+          }
+          for (const key of ['position','normal']) {
+            if (g.morphAttributes[key]) morph[key] = g.morphAttributes[key].map(attribute);
+          }
+          geometries.set(g, { id: geometries.size, attributes, morph, relative: g.morphTargetsRelative,
+            index: g.index && attribute(g.index), groups: g.groups });
+        }
+        item.geometry = geometries.get(g).id;
+        item.material = Array.isArray(node.material) ? node.material.map(materialId) : materialId(node.material);
+        item.weights = node.morphTargetInfluences;
+        item.dictionary = node.morphTargetDictionary;
+        if (node.skeleton) {
+          item.skin = { bones: node.skeleton.bones.map(bone => bone.uuid),
+            inverses: node.skeleton.boneInverses.map(m => m.toArray()), bind: node.bindMatrix.toArray(),
+            mode: node.bindMode };
+        }
+        return item;
+      });
+      const metadata = { objects, geometries: [...geometries.values()], materials: [...materials.values()],
+        textures: [...textures.values()], clips: [...clips.values()] };
+      parts.push(JSON.stringify(metadata));
+      const blob = new Blob(parts);
+      const timer = setTimeout(() => { delete window[transferId]; }, 180000);
+      window[transferId] = { blob, timer };
+      return { success: true, source: 'Three.js scene', graphOffset: offset, facesCount, size: blob.size };
+    }
+
+    if (transferId && candidateMeshes.length && !candidateMeshes.some(mesh =>
+      mesh.isInstancedMesh || mesh.geometry.attributes.position.isGLBufferAttribute ||
+      mesh.geometry.attributes.position.isFloat16BufferAttribute ||
+      (meshViewer && !mesh.isSkinnedMesh && mesh.geometry.attributes.position.normalized) ||
+      [mesh.material].flat().some(m => m?.isShaderMaterial))) {
+      try {
+        return captureGraph();
+      } catch {
+        // Custom geometry and engine-specific materials can still use the static path.
+      }
+    }
+
 
     // A shared geometry may occur at several world transforms. Only discard exact repeats.
     const validMeshes = [];
@@ -625,7 +751,7 @@ function inPageDirectRip(transferId) {
       const { pos, attr, indices, first, count, bytesPerIndex, offset } = draw;
       if (!seen.has(pos)) seen.set(pos, []);
       const previous = seen.get(pos);
-      if (previous.some(d => d.indices === indices && d.first === first && d.offset === offset &&
+      if (previous.some(d => d.baseVertex === draw.baseVertex && d.indices === indices && d.first === first && d.offset === offset &&
           d.count === count && d.attr.offset === attr.offset && d.attr.stride === attr.stride)) continue;
       previous.push(draw);
       const data = new DataView(pos.buffer, pos.byteOffset, pos.byteLength);
@@ -641,6 +767,8 @@ function inPageDirectRip(transferId) {
           if (bytesPerIndex === 4) id = index.getUint32(p, true);
           else if (bytesPerIndex === 2) id = index.getUint16(p, true);
           else id = index.getUint8(p);
+          id += draw.baseVertex || 0;
+          if (id < 0) return 0;
         }
         if (remap.has(id)) return remap.get(id);
         const start = attr.offset + id * stride;
@@ -654,7 +782,7 @@ function inPageDirectRip(transferId) {
         if (a && b && c) faces.push(a, b, c);
       }
     }
-    if (faces.length) return finishCapture({ success: true, verts, faces, facesCount: faces.length / 3, source: 'WebGL triangles' });
+    if (faces.length) return finishCapture({ success: true, verts, faces, facesCount: faces.length / 3, source: canvas.__modelDraws[0].webgpu ? 'WebGPU triangles' : 'WebGL triangles' });
   }
   return { success: false };
 }
@@ -672,7 +800,7 @@ async function readLiveScene(tabId, onProgress) {
   if (!available.length) throw new Error('Open the 3D model, rotate it once and retry. Reload the model page if the extension was just updated.');
   const { frameId, result } = available[0];
   try {
-    const { positions, uvs, indices, size, source } = result;
+    const { positions = 0, uvs = 0, indices = 0, size, source, graphOffset } = result;
     const textureStart = (positions + uvs + indices) * 4;
     if (!Number.isSafeInteger(size) || size < textureStart || size > 512 * 1024 * 1024 ||
         positions % 3 || indices % 3 || (uvs && uvs !== positions / 3 * 2)) {
@@ -701,6 +829,10 @@ async function readLiveScene(tabId, onProgress) {
         Uint8Array.from(atob(part.result), ch => ch.charCodeAt(0));
       if (chunk.length !== Math.min(size - offset, step)) throw new Error('Incomplete model data. Retry capture.');
       bytes.set(chunk, offset);
+    }
+    if (graphOffset !== undefined) {
+      const graph = JSON.parse(new TextDecoder().decode(bytes.subarray(graphOffset)));
+      return { graph, buffer: bytes.buffer, source };
     }
     return {
       positions: new Float32Array(bytes.buffer, 0, positions),
