@@ -1,4 +1,4 @@
-/* 3D Model Sniffer - Modern Dark Theme */
+/* Universal 3D Model Extractor */
 :root {
   --bg-primary: #0f172a;
   --bg-secondary: #1e293b;
@@ -116,6 +116,7 @@ body {
 .filters-scroll {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
   overflow-x: auto;
   padding-bottom: 2px;
   scrollbar-width: none;

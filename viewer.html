@@ -7,7 +7,12 @@
   <!-- Three.js Engine & Loaders (Bundled locally) -->
   <script src="three.min.js"></script>
   <script src="OrbitControls.js"></script>
+  <script src="DRACOLoader.js"></script>
   <script src="GLTFLoader.js"></script>
+  <script src="fflate.min.js"></script>
+  <script src="FBXLoader.js"></script>
+  <script src="STLLoader.js"></script>
+  <script src="PLYLoader.js"></script>
   <script src="OBJLoader.js"></script>
   <script src="GLTFExporter.js"></script>
   <style>
@@ -405,7 +410,7 @@
         </svg>
         HD Snapshot
       </button>
-      <button class="btn btn-secondary" id="openFileBtn" title="Load local OBJ or GLB file">
+      <button class="btn btn-secondary" id="openFileBtn" title="Open local model">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
           <polyline points="17 8 12 3 7 8"></polyline>
@@ -413,7 +418,7 @@
         </svg>
         Open File
       </button>
-      <input type="file" id="localFileInput" accept=".glb,.gltf,.obj,.json,.ply,.stl" style="display: none;">
+      <input type="file" id="localFileInput" accept=".glb,.gltf,.obj,.json,.ply,.stl,.fbx,.drc,.vrm" style="display: none;">
       <button class="btn btn-primary" id="downloadGlbBtn" title="Export as GLB (Binary glTF with embedded textures)">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
@@ -463,9 +468,9 @@
       <div class="notice-card-overlay" id="noticeOverlay">
         <div class="notice-card">
           <div class="notice-icon" id="noticeIcon">🤖</div>
-          <div class="notice-title" id="noticeTitle">Meshy Model Stats Detected</div>
+          <div class="notice-title" id="noticeTitle">Model preview unavailable</div>
           <div class="notice-text" id="noticeText">
-            Yeh file (<code>model.json</code>) sirf statistics metadata hai jisme 3D mesh geometry include nahi hai. Asli 3D Robot model active page ke WebGL Canvas me chal raha hai.
+            Open a supported local file or capture the scene from the source tab.
           </div>
           <div id="noticeExtraContent" style="display: none; margin: 8px 0;"></div>
           <div class="stats-pills-row" id="noticeStatsRow">
@@ -477,7 +482,7 @@
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
               </svg>
-              ⚡ Extract 3D Robot from WebGL Canvas
+              ⚡ Capture from source tab
             </button>
             <button class="btn btn-secondary" id="noticeOpenFileBtn">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
@@ -485,7 +490,7 @@
                 <polyline points="17 8 12 3 7 8"></polyline>
                 <line x1="12" y1="3" x2="12" y2="15"></line>
               </svg>
-              Open Local .glb / .obj File
+              Open local model
             </button>
           </div>
         </div>
@@ -493,7 +498,7 @@
 
       <!-- Drag & Drop overlay -->
       <div class="drop-overlay" id="dropOverlay">
-        <h3>Drop .glb or .obj file here</h3>
+        <h3>Drop a 3D model here</h3>
         <p>Instant studio preview</p>
       </div>
 
@@ -683,6 +688,7 @@
     <div>Three.js Studio Engine &bull; Antigravity</div>
   </footer>
 
+  <script src="capture.js"></script>
   <script src="viewer.js"></script>
 </body>
 </html>

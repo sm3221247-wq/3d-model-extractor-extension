@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>3D Model Sniffer - Test Page</title>
+  <title>Universal 3D Extractor - Test Page</title>
+  <script src="../three.min.js"></script>
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.4.0/model-viewer.min.js"></script>
   <style>
     body {
@@ -68,10 +69,16 @@
   </style>
 </head>
 <body>
-  <h1>3D Model Sniffer Test Playground</h1>
-  <p>Open the <b>3D Model Sniffer</b> extension popup on this page to test 3D model detection & downloads!</p>
+  <h1>Universal 3D Extractor Test Playground</h1>
+  <p>Open the <b>Universal 3D Extractor</b> extension popup on this page to test 3D model detection & downloads!</p>
 
   <div class="grid">
+    <div class="card">
+      <h3>Shared geometry test</h3>
+      <div id="cubes"></div>
+      <p>Choose Capture 3D. The viewer should show two cubes and 24 triangles.</p>
+    </div>
+
     <!-- Model 1: Google Astronaut GLB -->
     <div class="card">
       <h3>Astronaut Model (GLB)</h3>
@@ -95,6 +102,22 @@
   </div>
 
   <script>
+    const scene = window.scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 1.5, 0.1, 100);
+    camera.position.z = 6;
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(300, 200);
+    renderer.setClearColor(0x090d16);
+    document.getElementById('cubes').appendChild(renderer.domElement);
+    const geometry = new THREE.BoxGeometry();
+    for (const x of [-1, 1]) {
+      const cube = new THREE.Mesh(geometry, new THREE.MeshNormalMaterial());
+      cube.position.x = x;
+      cube.rotation.set(0.4, 0.6, 0);
+      scene.add(cube);
+    }
+    renderer.render(scene, camera);
+
     const logBox = document.getElementById('logBox');
 
     document.getElementById('fetchGlbBtn').addEventListener('click', async () => {

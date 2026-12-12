@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>3D Model Sniffer</title>
+  <title>Universal 3D Extractor</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="title-meta">
-          <h1>3D Model Sniffer</h1>
+          <h1>Universal 3D Extractor</h1>
           <p id="pageDomain" class="domain-text">Detecting active tab...</p>
         </div>
       </div>
@@ -36,14 +36,15 @@
         <button class="filter-chip" data-filter="FBX">FBX</button>
         <button class="filter-chip" data-filter="USDZ">USDZ</button>
         <button class="filter-chip" data-filter="JSON">JSON</button>
+        <button class="filter-chip" data-filter="PLY">PLY</button>
         <button class="filter-chip" data-filter="OTHER">Other</button>
       </div>
       <div class="action-buttons">
-        <button id="ripCanvasBtn" class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 2px 8px rgba(16,185,129,0.35);" title="Directly extract the 3D model rendered on the canvas/screen">
+        <button id="ripCanvasBtn" class="btn btn-primary" style="background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 2px 8px rgba(16,185,129,0.35);" title="Capture a supported scene from this tab">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
           </svg>
-          Rip from Canvas
+          Capture 3D
         </button>
         <button id="rescanBtn" class="btn btn-secondary" title="Rescan DOM & Network Cache">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
@@ -64,7 +65,7 @@
       </div>
     </div>
 
-    <!-- Models List Container -->
+    <div role="status" id="captureStatus" hidden style="padding:8px 16px;color:#fbbf24;font-size:12px"></div>
     <main class="models-list" id="modelsList">
       <!-- Cards rendered dynamically -->
     </main>
@@ -97,12 +98,13 @@
     <footer class="footer">
       <div class="sniffer-status">
         <span class="pulse-dot"></span>
-        <span>Network Sniffer Active</span>
+        <span>Scanning this tab</span>
       </div>
       <button id="clearBtn" class="clear-link">Clear List</button>
     </footer>
   </div>
 
+  <script src="capture.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

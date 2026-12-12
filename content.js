@@ -1,172 +1,76 @@
-/**
- * 3D Model Sniffer - Content Script (v1.5)
- * Coordinates with inject.js for direct WebGL Canvas Extraction and filtering out dummy metadata.
- */
-
-const MODEL_EXTENSIONS_REGEX = /\.(glb|gltf|obj|mtl|fbx|stl|ply|usdz|usdc|usda|3mf|dae|splat|vrm|drc)(\?.*)?$/i;
-const MODEL_URL_REGEX = /https?:\/\/[^\s"'<>]+\.(glb|gltf|obj|mtl|fbx|stl|ply|usdz|usdc|usda|3mf|dae|splat|vrm|drc)(\?[^\s"'<>]*)?/gi;
-
-function resolveUrl(url) {
-  try {
-    return new URL(url, window.location.href).href;
-  } catch (e) {
-    return null;
+(() => {
+  if (globalThis.universalModelScanner) {
+    globalThis.universalModelScanner();
+    return;
   }
-}
 
-const IMAGE_REGEX = /\.(png|jpe?g|webp|gif|svg|ico|bmp|tiff)(\?.*)?$/i;
+  const seen = new Map();
+  const attrs = ['href', 'src', 'ios-src', 'data-src', 'data-url', 'data-model', 'data-model-url',
+    'gltf-model', 'obj-model', 'data-glb', 'data-gltf', 'data', 'download'];
+  const selector = attrs.map(name => '[' + name + ']').join(',') + ',script';
 
-function reportModel(modelData) {
-  if (!chrome.runtime || !chrome.runtime.id) return;
-  if (!modelData || !modelData.url) return;
-  // Discard dummy Meshy metadata json and 2D images
-  if (modelData.url.includes('model.json') || IMAGE_REGEX.test(modelData.url)) return;
-
-  const resolved = resolveUrl(modelData.url);
-  if (!resolved) return;
-
-  try {
+  function report(value, discoveredVia, options = {}) {
+    const model = ModelFormats.identify(value, { base: document.baseURI, ...options });
+    if (!model || !chrome.runtime?.id) return;
+    if (seen.get(model.url) === model.format) return;
+    seen.set(model.url, model.format);
     chrome.runtime.sendMessage({
-      type: 'REPORT_MODEL',
-      model: {
-        ...modelData,
-        url: resolved
-      }
-    }).catch(() => {});
-  } catch (e) {}
-}
+      type: 'REPORT_MODEL', model: { ...model, discoveredVia, sizeBytes: options.size || 0 }
+    }).catch(() => seen.delete(model.url));
+  }
 
-function scanJsonForModels(data, sourceLabel) {
-  if (!data) return;
-  try {
-    const jsonStr = typeof data === 'string' ? data : JSON.stringify(data);
-    const matches = jsonStr.match(MODEL_URL_REGEX);
-    if (matches) {
-      matches.forEach(url => {
-        if (!url.includes('model.json')) {
-          reportModel({ url, discoveredVia: sourceLabel || 'Page JSON State' });
-        }
-      });
+  function inspect(el) {
+    for (const attr of attrs) {
+      if (attr === 'download' || !el.hasAttribute(attr)) continue;
+      const value = el.getAttribute(attr);
+      if (!value || value.startsWith('#')) continue;
+      let hint;
+      if (attr === 'ios-src') hint = 'USDZ';
+      if (attr === 'gltf-model' || attr === 'data-gltf') hint = 'GLTF';
+      if (attr === 'data-glb' || (attr === 'src' && el.localName === 'model-viewer')) hint = 'GLB';
+      const filename = attr === 'href' ? el.getAttribute('download') || '' : '';
+      report(value, '<' + el.localName + '> ' + attr, { hint, filename });
     }
-  } catch (e) {}
-}
+    if (el.localName === 'script' && !el.src && el.textContent.length < 2000000) {
+      const script = el.textContent.replaceAll('\\/', '/').replaceAll('\\u0026', '&');
+      for (const match of script.matchAll(/https?:\/\/[^\s"'<>\\]+/gi)) report(match[0], 'Page data');
+    }
+  }
 
-function scanDOM() {
-  document.querySelectorAll('model-viewer').forEach((mv) => {
-    const src = mv.getAttribute('src');
-    if (src) reportModel({ url: src, format: 'GLB', discoveredVia: '<model-viewer> tag' });
-    const iosSrc = mv.getAttribute('ios-src');
-    if (iosSrc) reportModel({ url: iosSrc, format: 'USDZ', discoveredVia: '<model-viewer> iOS AR' });
+  function scan(root) {
+    if (root.matches?.(selector)) inspect(root);
+    root.querySelectorAll(selector).forEach(inspect);
+  }
+
+  function runFullScan() {
+    seen.clear();
+    scan(document);
+    for (const res of performance.getEntriesByType('resource')) {
+      report(res.name, 'Resource timing', { size: res.encodedBodySize });
+    }
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== window || event.data?.type !== '3D_SNIFFER_DETECTED') return;
+    const { url, format, mimeType, filename } = event.data;
+    report(url, 'Page response', { hint: format, filename: typeof filename === 'string' ? filename : '', mime: typeof mimeType === 'string' ? mimeType : '' });
   });
 
-  document.querySelectorAll('a-entity').forEach((el) => {
-    ['gltf-model', 'obj-model'].forEach((attr) => {
-      const val = el.getAttribute(attr);
-      if (val && MODEL_EXTENSIONS_REGEX.test(val)) {
-        reportModel({ url: val, discoveredVia: 'A-Frame entity' });
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') inspect(record.target);
+      for (const node of record.addedNodes) {
+        if (node.nodeType === Node.ELEMENT_NODE) scan(node);
       }
-    });
-  });
-
-  const nextDataEl = document.getElementById('__NEXT_DATA__');
-  if (nextDataEl && nextDataEl.textContent) {
-    scanJsonForModels(nextDataEl.textContent, 'Next.js App State');
-  }
-
-  document.querySelectorAll('script').forEach((script) => {
-    const type = script.getAttribute('type') || '';
-    if (type.includes('json') || (!type && script.textContent.length < 200000)) {
-      scanJsonForModels(script.textContent, 'Page Script / State');
     }
   });
-}
-
-function scanPerformanceEntries() {
-  if (typeof window.performance !== 'undefined' && window.performance.getEntriesByType) {
-    const resources = window.performance.getEntriesByType('resource');
-    resources.forEach((res) => {
-      if (!res.name || res.name.includes('model.json')) return;
-      const url = res.name;
-      if (MODEL_EXTENSIONS_REGEX.test(url)) {
-        reportModel({
-          url,
-          sizeBytes: res.encodedBodySize || res.decodedBodySize || 0,
-          discoveredVia: 'Network Resource Cache'
-        });
-      }
-    });
-  }
-}
-
-// Forward messages from inject.js
-window.addEventListener('message', (event) => {
-  if (event.source !== window || !event.data) return;
-  if (!chrome.runtime || !chrome.runtime.id) return;
-
-  try {
-    if (event.data.type === '3D_SNIFFER_DETECTED') {
-      if (event.data.objText) {
-        const storageUpdate = {
-          'latest_ripped_obj': event.data.objText
-        };
-        if (event.data.url) {
-          storageUpdate[event.data.url] = event.data.objText;
-        }
-        chrome.storage.local.set(storageUpdate).catch(() => {});
-      }
-      reportModel({
-        url: event.data.url,
-        format: event.data.format,
-        filename: event.data.filename,
-        mimeType: event.data.mimeType,
-        sizeBytes: event.data.sizeBytes,
-        discoveredVia: event.data.discoveredVia || 'In-Page Stream'
-      });
+  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: attrs });
+  globalThis.universalModelScanner = runFullScan;
+  chrome.runtime.onMessage.addListener((request, sender, respond) => {
+    if (request.type === 'SCAN_PAGE') {
+      runFullScan();
+      respond({ status: 'scanned' });
     }
-
-    if (event.data.type === 'CANVAS_RIP_RESULT') {
-      if (event.data.objText) {
-        const storageUpdate = {
-          'latest_ripped_obj': event.data.objText
-        };
-        if (event.data.textureDataUrl) {
-          storageUpdate['latest_ripped_texture'] = event.data.textureDataUrl;
-        }
-        if (event.data.blobUrl) {
-          storageUpdate[event.data.blobUrl] = event.data.objText;
-        }
-        chrome.storage.local.set(storageUpdate).catch(() => {});
-      }
-      chrome.runtime.sendMessage({
-        type: 'CANVAS_RIP_RESULT',
-        result: event.data
-      }).catch(() => {});
-    }
-  } catch (e) {}
-});
-
-function runFullScan() {
-  scanDOM();
-  scanPerformanceEntries();
-}
-
-runFullScan();
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', runFullScan);
-}
-setTimeout(runFullScan, 1500);
-
-// Messages from Popup
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.type === 'SCAN_PAGE') {
-    runFullScan();
-    sendResponse({ status: 'scanned' });
-  }
-
-  if (request.type === 'RIP_CANVAS_3D') {
-    // Post trigger to inject.js in MAIN world
-    window.postMessage({ type: 'TRIGGER_CANVAS_RIP' }, '*');
-    sendResponse({ status: 'ripping_triggered' });
-  }
-  return true;
-});
+  });
+  runFullScan();
+})();

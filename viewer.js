@@ -1,8 +1,3 @@
-/**
- * 3D Studio Inspector & Viewer - Pure Three.js Engine (v1.6)
- * Native GLB/GLTF + OBJ support, Auto-centering, Precision Camera, & CORS-Bypass
- */
-
 document.addEventListener('DOMContentLoaded', () => {
   const params = new URLSearchParams(window.location.search);
   const rawModelUrl = params.get('modelUrl');
@@ -108,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
   dirLight2.position.set(-5, -5, -5);
   scene.add(dirLight2);
 
-  // Floor Grid (Hidden by default - only robot renders with no sheet beneath)
+  // Floor Grid (Hidden by default - model only)
   const gridHelper = new THREE.GridHelper(10, 20, 0x6366f1, 0x334155);
   gridHelper.position.y = -0.01;
   gridHelper.visible = false;
@@ -121,14 +116,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let boxHelper = null;
   let currentModelGroup = null;
+  let currentAsset = null;
   let isWireframe = false;
-  let currentShadingMode = 'unlit'; // Default to Unlit: pure robot model without lights/shadows
+  let currentShadingMode = 'unlit'; // Default to Unlit: model without lights/shadows
   let currentModelColor = 0xffffff;
   let currentRoughness = 0.4;
   let currentMetalness = 0.2;
   let currentTurntableSpeed = 1.0;
   let isTextureEnabled = true;
-  let isFlipY = false; // WebGL / glTF / Meshy models use standard non-inverted UV mapping
+  let isFlipY = false; // WebGL / glTF models use standard non-inverted UV mapping
   let currentTextureDataUrl = null;
   let currentTextureObject = null;
 
@@ -179,6 +175,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function applyTexture(dataUrl) {
     if (!dataUrl) return;
 
+    const target = currentModelGroup;
     let safeDataUrl = dataUrl;
     if (!safeDataUrl.startsWith('data:')) {
       try {
@@ -194,11 +191,13 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    if (target !== currentModelGroup) return;
     currentTextureDataUrl = safeDataUrl;
     const loader = new THREE.TextureLoader();
     loader.load(
       safeDataUrl,
       (tex) => {
+        if (target !== currentModelGroup) return;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.flipY = isFlipY;
@@ -241,6 +240,19 @@ document.addEventListener('DOMContentLoaded', () => {
       scene.remove(currentModelGroup);
     }
 
+    noticeOverlay.style.display = 'none';
+    currentName = fileName;
+    currentTextureDataUrl = null;
+    currentTextureObject = null;
+    textureThumbnailSection.style.display = 'none';
+    downloadTexBtn.style.display = 'none';
+    statTexture.textContent = 'None';
+    // Fit a wrapper to the viewport while keeping the imported transforms intact.
+    currentAsset = object;
+    const pivot = new THREE.Group();
+    pivot.add(currentAsset);
+    object = new THREE.Group();
+    object.add(pivot);
     currentModelGroup = object;
 
     // Sanitize all parsed mesh geometries: strictly eliminate any NaN coordinates
@@ -274,18 +286,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
 
-    // Center geometry at origin safely
-    if (Number.isFinite(center.x) && Number.isFinite(center.y) && Number.isFinite(center.z)) {
-      object.position.x -= center.x;
-      object.position.y -= center.y;
-      object.position.z -= center.z;
-    }
-
-    // Normalize scale so model fits nicely in view (~2.8 units)
     const maxDim = Math.max(size.x, size.y, size.z);
     if (Number.isFinite(maxDim) && maxDim > 0) {
       const scale = 2.8 / maxDim;
-      object.scale.set(scale, scale, scale);
+      object.scale.setScalar(scale);
+      pivot.position.copy(center).negate();
     }
 
     // Adjust grid to be just below the bottom of the model
@@ -337,19 +342,9 @@ document.addEventListener('DOMContentLoaded', () => {
         currentTextureDataUrl = foundTexture.image.src;
         updateTextureUI(foundTexture.image.src, foundTexture.image.width || 1024, foundTexture.image.height || 1024);
       }
-    } else {
-      // Check storage for latest ripped texture map
-      chrome.storage.local.get(['latest_ripped_texture'], (stored) => {
-        if (stored && stored.latest_ripped_texture) {
-          applyTexture(stored.latest_ripped_texture);
-        } else if (statTexture) {
-          statTexture.textContent = 'None / Pure Mesh';
-          statTexture.style.color = '#9ca3af';
-        }
-      });
     }
 
-    // Apply active studio shading mode (Unlit by default for clean pure robot rendering)
+    // Apply active studio shading mode (Unlit by default for a clear preview)
     applyShadingMode(currentShadingMode);
 
     // Update UI Stats
@@ -369,331 +364,108 @@ document.addEventListener('DOMContentLoaded', () => {
     controls.update();
   }
 
-  const IMAGE_REGEX = /\.(png|jpe?g|webp|gif|svg|ico|bmp|tiff)(\?.*)?$/i;
-
-  // Show informative 2D image preview card
-  function showImagePreviewNotice(url, fileName) {
-    loadingSpinner.style.display = 'none';
-
-    statFormat.textContent = '2D Image / Preview';
-    statTriangles.textContent = '0 (2D Image)';
-    statVertices.textContent = '0 (2D Image)';
-    statStatus.textContent = '2D Thumbnail (Not 3D Mesh)';
-    statStatus.style.color = '#f59e0b';
-    formatTag.textContent = 'IMAGE';
-    modelTitle.textContent = fileName || 'preview.png';
-
-    if (noticeIcon) noticeIcon.textContent = '🖼️';
-    if (noticeTitle) noticeTitle.textContent = `2D Image Preview (${fileName || 'Thumbnail'})`;
-    if (noticeText) noticeText.innerHTML = `Yeh file ek <strong>2D preview thumbnail image</strong> hai, 3D mesh model nahi.<br>Asli 3D Robot model active page ke <strong>WebGL Canvas</strong> me render ho raha hai.`;
-    if (noticeStatsRow) noticeStatsRow.style.display = 'none';
-    if (noticeExtraContent) {
-      noticeExtraContent.innerHTML = `<img src="${url}" style="max-height: 180px; max-width: 260px; border-radius: 8px; border: 1px solid #374151; object-fit: contain; background: #000; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">`;
-      noticeExtraContent.style.display = 'block';
-    }
-    if (noticeOverlay) noticeOverlay.style.display = 'flex';
-  }
-
-  // Show informative metadata stats card (e.g. for Meshy model.json)
-  function showStatsMetadataNotice(stats) {
-    loadingSpinner.style.display = 'none';
-    const faces = stats.faces_count || 479590;
-    const verts = stats.verts_count || 239709;
-
-    statFormat.textContent = 'JSON (Metadata)';
-    statTriangles.textContent = faces.toLocaleString();
-    statVertices.textContent = verts.toLocaleString();
-    statStatus.textContent = 'Stats Loaded (No Mesh)';
-    statStatus.style.color = '#38bdf8';
-
-    if (noticeIcon) noticeIcon.textContent = '🤖';
-    if (noticeTitle) noticeTitle.textContent = 'Meshy Model Stats Detected';
-    if (noticeText) noticeText.innerHTML = `Yeh file (<code>model.json</code>) sirf statistics metadata hai jisme 3D mesh geometry include nahi hai. Asli 3D Robot model active page ke WebGL Canvas me chal raha hai.`;
-    if (noticeExtraContent) noticeExtraContent.style.display = 'none';
-    if (noticeStatsRow) noticeStatsRow.style.display = 'flex';
-    if (noticeFaces) noticeFaces.textContent = faces.toLocaleString();
-    if (noticeVerts) noticeVerts.textContent = verts.toLocaleString();
-    if (noticeOverlay) noticeOverlay.style.display = 'flex';
-  }
-
-  // Trigger GPU/Canvas Rip from active Meshy tab directly from inside Inspector
-  async function triggerActiveTabRip() {
-    loadingSpinner.style.display = 'flex';
-    spinnerText.textContent = 'Connecting to WebGL Canvas...';
-    statStatus.textContent = 'Extracting GPU Mesh...';
-    statStatus.style.color = '#6366f1';
-
+  const sourceTabId = Number(params.get('sourceTab'));
+  btnExtractActiveCanvas.hidden = !sourceTabId;
+  btnExtractActiveCanvas.addEventListener('click', async () => {
+    btnExtractActiveCanvas.disabled = true;
     try {
-      const tabs = await chrome.tabs.query({});
-      const targetTab = tabs.find(t => t.url && t.url.includes('meshy.ai')) ||
-                        tabs.find(t => t.active && !t.url.startsWith('chrome-extension://')) ||
-                        tabs.find(t => t.url && (t.url.startsWith('http://') || t.url.startsWith('https://')));
-
-      if (!targetTab) {
-        showError('Meshy.ai tab open nahi mila. Kripya pehle model wali tab open karein.');
-        return;
-      }
-
-      chrome.tabs.sendMessage(targetTab.id, { type: 'RIP_CANVAS_3D' }, (resp) => {
-        if (chrome.runtime.lastError) {
-          // If tab was loaded before extension, execute canvas rip script directly
-          chrome.scripting.executeScript({
-            target: { tabId: targetTab.id },
-            world: 'MAIN',
-            func: () => {
-              window.postMessage({ type: 'TRIGGER_CANVAS_RIP' }, '*');
-            }
-          }).catch(e => {
-            showError('Canvas access denied or tab closed: ' + e.message);
-          });
-        }
-      });
-    } catch (e) {
-      showError('Tab communication failed: ' + e.message);
-    }
-  }
-
-  // Listen for Rip Result from background / content script
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === 'CANVAS_RIP_RESULT') {
-      const res = msg.result;
-      if (res && res.success) {
-        spinnerText.textContent = 'Rendering extracted 3D Robot...';
-        const rawText = res.objText;
-        if (rawText) {
-          try {
-            const objLoader = new THREE.OBJLoader();
-            const obj = objLoader.parse(rawText);
-            attachModel(obj, 'OBJ (Canvas Rip)', 'Meshy_Robot.obj');
-            if (res.textureDataUrl) {
-              applyTexture(res.textureDataUrl);
-            }
-            if (noticeOverlay) noticeOverlay.style.display = 'none';
-            loadingSpinner.style.display = 'none';
-            statStatus.textContent = 'Active (Live WebGL Mesh)';
-            statStatus.style.color = '#10b981';
-            return;
-          } catch (e) {
-            console.error('Direct obj parse error', e);
-          }
-        }
-
-        // Storage fallback
-        chrome.storage.local.get(['latest_ripped_obj', 'latest_ripped_texture'], (stored) => {
-          if (stored && stored.latest_ripped_obj) {
-            try {
-              const objLoader = new THREE.OBJLoader();
-              const obj = objLoader.parse(stored.latest_ripped_obj);
-              attachModel(obj, 'OBJ (Canvas Rip)', 'Meshy_Robot.obj');
-              if (stored.latest_ripped_texture) {
-                applyTexture(stored.latest_ripped_texture);
-              }
-              if (noticeOverlay) noticeOverlay.style.display = 'none';
-              loadingSpinner.style.display = 'none';
-              statStatus.textContent = 'Active (Live WebGL Mesh)';
-              statStatus.style.color = '#10b981';
-            } catch (err) {
-              showError('Failed to parse extracted OBJ: ' + err.message);
-            }
-          }
-        });
-      } else if (res && !res.success) {
-        showError(res.error || 'Canvas ripper active geometry detect nahi kar paya. Page pe model ko ek baar rotate karein.');
-      }
+      const model = await captureScene(sourceTabId);
+      await loadModelFromUrl(model.url, model.format, model.filename);
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      btnExtractActiveCanvas.disabled = false;
     }
   });
+  noticeOpenFileBtn.addEventListener('click', () => localFileInput.click());
 
-  if (btnExtractActiveCanvas) {
-    btnExtractActiveCanvas.addEventListener('click', triggerActiveTabRip);
-  }
-
-  if (noticeOpenFileBtn) {
-    noticeOpenFileBtn.addEventListener('click', () => {
-      localFileInput.click();
-    });
-  }
-
-  // Process fetched response (JSON vs glTF vs OBJ)
-  async function processResponseData(dataRes, url, isObj) {
-    // 1. Is it explicit OBJ?
-    if (isObj) {
-      const text = await dataRes.text();
-      const objLoader = new THREE.OBJLoader();
-      const obj = objLoader.parse(text);
-      attachModel(obj, 'OBJ', currentName);
-      return;
-    }
-
-    // 2. Check if text is JSON
-    const buffer = await dataRes.arrayBuffer();
-    const decoder = new TextDecoder('utf-8');
-    const firstChars = decoder.decode(buffer.slice(0, Math.min(buffer.byteLength, 1500))).trim();
-
-    if (firstChars.startsWith('{') || firstChars.startsWith('[')) {
-      try {
-        const fullText = decoder.decode(buffer);
-        const jsonObj = JSON.parse(fullText);
-
-        // A. Is it a glTF 2.0 JSON?
-        if (jsonObj.asset && jsonObj.asset.version) {
-          const gltfLoader = new THREE.GLTFLoader();
-          gltfLoader.parse(buffer, '', (gltf) => {
-            attachModel(gltf.scene || gltf.scenes[0], 'GLTF', currentName);
-          }, (err) => {
-            showError('glTF Parse Error: ' + err.message);
-          });
-          return;
-        }
-
-        // B. Is it a Three.js Object / BufferGeometry JSON?
-        if (jsonObj.metadata && (jsonObj.metadata.type === 'BufferGeometry' || jsonObj.metadata.type === 'Object' || jsonObj.metadata.type === 'Scene')) {
-          const loader = (jsonObj.metadata.type === 'BufferGeometry')
-            ? new THREE.BufferGeometryLoader()
-            : new THREE.ObjectLoader();
-          const parsed = loader.parse(jsonObj);
-          const mesh = parsed.isGeometry || parsed.isBufferGeometry
-            ? new THREE.Mesh(parsed, new THREE.MeshStandardMaterial({ color: 0x93c5fd, roughness: 0.4 }))
-            : parsed;
-          attachModel(mesh, 'Three.js JSON', currentName);
-          return;
-        }
-
-        // C. Is it Meshy's dummy stats metadata JSON (verts: [], faces: [])?
-        if (typeof jsonObj.verts_count !== 'undefined' || typeof jsonObj.faces_count !== 'undefined' || (url && url.includes('model.json'))) {
-          showStatsMetadataNotice(jsonObj);
-          return;
-        }
-      } catch (jsonErr) {
-        console.warn('JSON check skipped, attempting binary GLB parse...', jsonErr);
-      }
-    }
-
-    // 3. Check binary signatures (GLB vs Image)
-    const u8 = new Uint8Array(buffer);
-    const isRiff = u8.length >= 4 && u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46; // "RIFF" (WebP)
-    const isPng = u8.length >= 4 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47; // "\x89PNG"
-    const isJpeg = u8.length >= 3 && u8[0] === 0xFF && u8[1] === 0xD8 && u8[2] === 0xFF; // JPEG
-    const isGif = u8.length >= 3 && u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46; // GIF
-
-    if (isRiff || isPng || isJpeg || isGif || IMAGE_REGEX.test(url) || IMAGE_REGEX.test(currentName)) {
-      showImagePreviewNotice(url, currentName);
-      return;
-    }
-
-    // Check for GLB binary header "glTF" (0x67, 0x6c, 0x54, 0x46)
-    const isGlb = u8.length >= 4 && u8[0] === 0x67 && u8[1] === 0x6c && u8[2] === 0x54 && u8[3] === 0x46;
-
-    if (isGlb) {
-      const gltfLoader = new THREE.GLTFLoader();
-      gltfLoader.parse(buffer, '', (gltf) => {
-        attachModel(gltf.scene || gltf.scenes[0], 'GLB', currentName);
-      }, (err) => {
-        statStatus.textContent = 'Parse Error: ' + err.message;
-        statStatus.style.color = '#ef4444';
-        loadingSpinner.style.display = 'none';
-        showError('Could not parse GLB: ' + err.message);
-      });
-      return;
-    }
-
-    // If neither GLB nor JSON
-    if (url && (url.includes('.json') || url.includes('output/model'))) {
-      showStatsMetadataNotice({ faces_count: 479590, verts_count: 239709 });
-    } else {
-      showError('Unrecognized 3D stream format. Use "Extract from WebGL Canvas" below.');
-      if (noticeOverlay) noticeOverlay.style.display = 'flex';
-    }
-  }
-
-  // Load Model from URL (handles direct fetch and background CORS fallback)
-  async function loadModelFromUrl(url, formatHint) {
-    loadingSpinner.style.display = 'flex';
-    spinnerText.textContent = 'Streaming 3D Model...';
-    statStatus.textContent = 'Downloading...';
-
-    // Fast-path 1: 2D Images / Thumbnails (e.g. preview.png)
-    if (IMAGE_REGEX.test(url) || IMAGE_REGEX.test(currentName)) {
-      showImagePreviewNotice(url, currentName);
-      return;
-    }
-
-    // Fast-path 2: Meshy stats metadata
-    if (url.includes('/model.json') || url.includes('/output/model.json')) {
-      showStatsMetadataNotice({ faces_count: 479590, verts_count: 239709 });
-      return;
-    }
-
-    // Fast-path 3: In-memory extracted mesh (blob: URL - bypass cross-origin restrictions by reading storage)
-    if (url.startsWith('blob:')) {
-      spinnerText.textContent = 'Loading mesh from local storage...';
-      const stored = await chrome.storage.local.get(['latest_ripped_obj', 'latest_ripped_texture', url]);
-      const objText = stored[url] || stored.latest_ripped_obj;
-      if (objText) {
-        try {
-          const objLoader = new THREE.OBJLoader();
-          const obj = objLoader.parse(objText);
-          attachModel(obj, 'OBJ (Canvas Rip)', currentName);
-          if (stored.latest_ripped_texture) {
-            applyTexture(stored.latest_ripped_texture);
-          }
-          if (noticeOverlay) noticeOverlay.style.display = 'none';
-          loadingSpinner.style.display = 'none';
-          return;
-        } catch (e) {
-          console.error('Storage parse failed', e);
-          showError('Storage parse error: ' + e.message);
-          return;
-        }
-      } else {
-        // Cross-origin blob URLs cannot be fetched directly in Chrome extensions.
-        // Prompt user to extract live mesh from canvas.
-        loadingSpinner.style.display = 'none';
-        showError('In-memory blob expired. Click "⚡ Extract 3D Robot from WebGL Canvas" below.');
-        if (noticeOverlay) noticeOverlay.style.display = 'flex';
-        return;
-      }
-    }
-
-    const isObj = formatHint === 'OBJ' || url.toLowerCase().includes('.obj');
-
-    try {
-      // 1. Try direct fetch first
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      await processResponseData(response, url, isObj);
-    } catch (directErr) {
-      console.warn('Direct fetch failed, requesting via background worker...', directErr);
-      spinnerText.textContent = 'Bypassing CORS via Extension...';
-
-      // 2. Fallback: Request background service worker to fetch binary stream
-      chrome.runtime.sendMessage({
-        type: 'FETCH_MODEL_STREAM',
-        url: url
-      }, async (resp) => {
-        if (resp && resp.success && resp.dataUrl) {
-          try {
-            const dataRes = await fetch(resp.dataUrl);
-            await processResponseData(dataRes, url, isObj);
-          } catch (e) {
-            showError('Could not process model stream: ' + e.message);
-          }
-        } else {
-          // If stream failed and url is model.json
-          if (url.includes('.json')) {
-            showStatsMetadataNotice({ faces_count: 479590, verts_count: 239709 });
-          } else {
-            showError('Stream blocked or expired by host. Use "Rip from Canvas" on active page.');
-          }
-        }
-      });
-    }
-  }
-
-  function showError(msg) {
+  function showError(message, stats = {}) {
     loadingSpinner.style.display = 'none';
-    statStatus.textContent = 'Notice';
+    statStatus.textContent = 'Preview unavailable';
     statStatus.style.color = '#f59e0b';
-    spinnerText.textContent = msg;
+    noticeTitle.textContent = 'Preview unavailable';
+    noticeIcon.textContent = '◇';
+    noticeText.textContent = message;
+    noticeExtraContent.style.display = 'none';
+    noticeStatsRow.style.display = (stats.faces_count != null || stats.verts_count != null) ? 'flex' : 'none';
+    noticeFaces.textContent = stats.faces_count?.toLocaleString() ?? '—';
+    noticeVerts.textContent = stats.verts_count?.toLocaleString() ?? '—';
+    noticeOverlay.style.display = 'flex';
+  }
+
+  function asMesh(geometry) {
+    if (!geometry.attributes.normal) geometry.computeVertexNormals();
+    return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: !!geometry.attributes.color }));
+  }
+
+  const draco = new THREE.DRACOLoader();
+  async function parseModel(buffer, format, base = '') {
+    const decoder = new TextDecoder();
+    const header = decoder.decode(buffer.slice(0, 100)).trim();
+    if (header.startsWith('glTF') || format === 'GLTF' || format === 'GLB' || format === 'VRM') {
+      return new Promise((resolve, reject) => {
+        new THREE.GLTFLoader().setDRACOLoader(draco).parse(buffer, base, gltf => resolve(gltf.scene || gltf.scenes[0]), reject);
+      });
+    }
+    if (format === 'DRC') {
+      const geometry = await draco.decodeGeometry(buffer, {
+        attributeIDs: draco.defaultAttributeIDs, attributeTypes: { ...draco.defaultAttributeTypes }, useUniqueIDs: false
+      });
+      return asMesh(geometry);
+    }
+    if (format === 'OBJ') return new THREE.OBJLoader().parse(decoder.decode(buffer));
+    if (format === 'STL') return asMesh(new THREE.STLLoader().parse(buffer));
+    if (format === 'PLY') return asMesh(new THREE.PLYLoader().parse(buffer));
+    if (format === 'FBX') return new THREE.FBXLoader().parse(buffer, base);
+    if (format === 'JSON' || header.startsWith('{')) {
+      const json = JSON.parse(decoder.decode(buffer));
+      if (json.asset?.version) return parseModel(buffer, 'GLTF', base);
+      if (json.metadata?.type === 'BufferGeometry') return asMesh(new THREE.BufferGeometryLoader().parse(json));
+      if (['Object', 'Scene'].includes(json.metadata?.type)) return new THREE.ObjectLoader().parse(json);
+      showError('This JSON contains metadata or an unsupported scene. Try capturing the rendered model.', json);
+      return null;
+    }
+    throw new Error(format + ' is available for direct download. Try capturing the scene to preview its geometry.');
+  }
+
+  let loadId = 0;
+  async function loadModelFromUrl(url, format, name, file) {
+    const request = ++loadId;
+    loadingSpinner.style.display = 'flex';
+    spinnerText.textContent = 'Loading model…';
+    let data, texture, base = '';
+    try {
+      if (file) {
+        data = await file.arrayBuffer();
+      } else if (url.startsWith('blob:local/')) {
+        const key = url + ':texture';
+        const stored = await chrome.storage.local.get([url, key]);
+        if (!stored[url]) throw new Error('Capture expired. Capture the model again from its original tab.');
+        data = new TextEncoder().encode(stored[url]).buffer;
+        if (stored[key]) texture = (await chrome.storage.local.get(stored[key]))[stored[key]];
+      } else if (url.startsWith('blob:')) {
+        const blob = await readPageBlob(sourceTabId, Number(params.get('frame')), url);
+        data = await blob.arrayBuffer();
+      } else {
+        if (!/^(https?|file):/i.test(url)) throw new Error('Unsupported model address.');
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Download failed (HTTP ' + response.status + '). Rescan the source tab for a fresh link.');
+        base = new URL('.', response.url || url).href;
+        data = await response.arrayBuffer();
+      }
+      const object = await parseModel(data, format, base);
+      if (!object || request !== loadId) return;
+      let hasGeometry = false;
+      object.traverse(child => {
+        if (child.geometry?.attributes.position?.count) hasGeometry = true;
+      });
+      if (!hasGeometry) throw new Error('This file has no supported geometry.');
+      attachModel(object, format, name);
+      urlDisplay.textContent = url || name;
+      if (texture) applyTexture(texture);
+    } catch (error) {
+      if (request === loadId) showError(error.message || 'Unable to load this model or its dependencies.');
+    }
   }
 
   // 2. Camera View Presets
@@ -889,7 +661,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyShadingMode(currentShadingMode);
   });
 
-  // Grid Toggle (Off by default for clean floating robot without base sheet)
+  // Grid Toggle (Off by default for an uncluttered viewport)
   if (gridToggle) {
     gridToggle.checked = false;
     gridToggle.addEventListener('change', (e) => {
@@ -988,19 +760,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       const outName = (currentName.replace(/\.[^/.]+$/, '') || 'model') + '.glb';
-      exportSceneToGLB(currentModelGroup, outName);
+      exportSceneToGLB(currentAsset, outName);
     });
   }
 
   // Download Model File (OBJ)
   downloadBtn.addEventListener('click', () => {
-    if (rawModelUrl && !rawModelUrl.startsWith('blob:')) {
-      chrome.runtime.sendMessage({
-        type: 'DOWNLOAD_MODEL',
-        url: rawModelUrl,
-        filename: currentName
-      });
-    } else if (currentModelGroup) {
+    if (currentModelGroup) {
       exportSceneToOBJ(currentModelGroup, (currentName.replace(/\.[^/.]+$/, '') || 'model') + '.obj');
     }
   });
@@ -1023,7 +789,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showError('Pehle 3D model load karein.');
         return;
       }
-      exportSceneToJSON(currentModelGroup, (currentName.replace(/\.[^/.]+$/, '') || 'model') + '.json');
+      exportSceneToJSON(currentAsset, (currentName.replace(/\.[^/.]+$/, '') || 'model') + '.json');
     });
   }
 
@@ -1096,6 +862,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // Remove only the viewer's centering, scale and turntable rotation during export.
+  function toAssetSpace(child) {
+    child.updateWorldMatrix(true, false);
+    return currentAsset.parent.matrixWorld.clone().invert().multiply(child.matrixWorld).elements;
+  }
+
   function exportSceneToOBJ(sceneObject, fileName = 'model.obj') {
     let verts = [];
     let uvs = [];
@@ -1109,7 +881,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pos = geom.attributes.position;
         const uvAttr = geom.attributes.uv;
         if (!pos) return;
-        const m = (child.matrixWorld && child.matrixWorld.elements) ? child.matrixWorld.elements : null;
+        const m = toAssetSpace(child);
 
         for (let i = 0; i < pos.count; i++) {
           let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -1126,6 +898,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const fz = Number.isFinite(z) ? z : 0;
           verts.push(`v ${fx.toFixed(5)} ${fy.toFixed(5)} ${fz.toFixed(5)}`);
 
+          if (!uvAttr) uvs.push("vt 0 0");
           if (uvAttr) {
             let u = uvAttr.getX(i);
             let v = uvAttr.getY(i);
@@ -1133,7 +906,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
 
-        const hasUv = uvs.length > 0;
+        const hasUv = Boolean(uvAttr);
         if (geom.index) {
           for (let i = 0; i < geom.index.count; i += 3) {
             const i1 = geom.index.getX(i) + 1 + vOffset;
@@ -1197,7 +970,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const geom = child.geometry;
         const pos = geom.attributes.position;
         if (!pos) return;
-        const m = (child.matrixWorld && child.matrixWorld.elements) ? child.matrixWorld.elements : null;
+        const m = toAssetSpace(child);
 
         for (let i = 0; i < pos.count; i++) {
           let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
@@ -1254,7 +1027,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const geom = child.geometry;
         const pos = geom.attributes.position;
         if (!pos) return;
-        const m = child.matrixWorld ? child.matrixWorld.elements : null;
+        const m = toAssetSpace(child);
 
         function getV(idx) {
           let x = pos.getX(idx), y = pos.getY(idx), z = pos.getZ(idx);
@@ -1347,63 +1120,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   function parseLocalFile(file) {
-    loadingSpinner.style.display = 'flex';
-    spinnerText.textContent = `Reading ${file.name}...`;
-    const fname = file.name.toLowerCase();
-    const isObj = fname.endsWith('.obj');
-    const isJson = fname.endsWith('.json');
-    const isImage = /\.(png|jpe?g|webp)$/i.test(fname);
-
-    const reader = new FileReader();
-    if (isImage) {
-      reader.onload = () => {
-        applyTexture(reader.result);
-        loadingSpinner.style.display = 'none';
-      };
+    const format = file.name.split('.').pop().toUpperCase();
+    if (['PNG', 'JPG', 'JPEG', 'WEBP'].includes(format)) {
+      const reader = new FileReader();
+      reader.onload = () => applyTexture(reader.result);
       reader.readAsDataURL(file);
-    } else if (isObj) {
-      reader.onload = () => {
-        const objLoader = new THREE.OBJLoader();
-        const obj = objLoader.parse(reader.result);
-        attachModel(obj, 'OBJ', file.name);
-      };
-      reader.readAsText(file);
-    } else if (isJson) {
-      reader.onload = () => {
-        try {
-          const jsonObj = JSON.parse(reader.result);
-          if (jsonObj.metadata && (jsonObj.metadata.type === 'BufferGeometry' || jsonObj.metadata.type === 'Object' || jsonObj.metadata.type === 'Scene')) {
-            const loader = (jsonObj.metadata.type === 'BufferGeometry')
-              ? new THREE.BufferGeometryLoader()
-              : new THREE.ObjectLoader();
-            const parsed = loader.parse(jsonObj);
-            const mesh = parsed.isGeometry || parsed.isBufferGeometry
-              ? new THREE.Mesh(parsed, new THREE.MeshStandardMaterial({ color: 0x93c5fd, roughness: 0.4 }))
-              : parsed;
-            attachModel(mesh, 'Three.js JSON', file.name);
-          } else {
-            showError('Invalid Three.js JSON format.');
-          }
-        } catch (e) {
-          showError('JSON parse error: ' + e.message);
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      reader.onload = () => {
-        const gltfLoader = new THREE.GLTFLoader();
-        gltfLoader.parse(reader.result, '', (gltf) => {
-          attachModel(gltf.scene || gltf.scenes[0], 'GLB', file.name);
-        });
-      };
-      reader.readAsArrayBuffer(file);
+      return;
     }
+    loadModelFromUrl('', format, file.name, file);
   }
 
   // Initial Load
   if (rawModelUrl) {
     urlDisplay.textContent = rawModelUrl;
-    loadModelFromUrl(rawModelUrl, currentFormat);
+    loadModelFromUrl(rawModelUrl, currentFormat, currentName);
   } else {
     loadingSpinner.style.display = 'none';
     statStatus.textContent = 'Ready (Open or Drag File)';
