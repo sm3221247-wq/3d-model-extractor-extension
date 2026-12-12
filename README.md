@@ -1,6 +1,12 @@
-# Universal 3D Model Extractor 2.0.0
+# Universal 3D Model Extractor 2.0.1
 
 Find 3D model files, capture a static mesh from a supported scene and inspect the result locally in Chrome, Edge or Brave. This Manifest V3 extension works across sites by recognizing model files and rendering engines.
+
+## Meshy preview and download
+
+Open the generated model in Meshy's 3D viewer. Click the extension, then **Preview 3D** or **Download GLB**. Keep the source tab open while the inspector reads the scene. The download starts after the mesh and available diffuse texture load.
+
+Version 2.0.1 skips bare filenames and storage keys in Meshy responses. It transfers the displayed mesh in chunks, excludes the stage quads and applies the texture's UV transform. The GLB is a static export of the visible scene. Original animation, rigging and individual material maps may differ.
 
 ## What's new in 2.0
 
@@ -16,7 +22,7 @@ Find 3D model files, capture a static mesh from a supported scene and inspect th
 3. Choose **Load unpacked** and select the folder containing `manifest.json`. Keep this folder in place while the extension is installed.
 4. Reload any model tabs that were already open.
 
-**Upgrading an unpacked copy** — Update the files in the folder listed on the extension's **Details** page. For a clean Git checkout on `main`, run `git pull --ff-only` there. Click **Reload** on the extension card and refresh the model page. The card should show **Universal 3D Model Extractor 2.0.0**.
+**Upgrading an unpacked copy** — Update the files in the folder listed on the extension's **Details** page. For a clean Git checkout on `main`, run `git pull --ff-only` there. Click **Reload** on the extension card and refresh the model page. The card should show **Universal 3D Model Extractor 2.0.1**.
 
 ## Use
 
@@ -48,7 +54,7 @@ Enable **Allow access to file URLs** for the extension before opening `test-page
 | Local Three.js scene | Both cubes survived export and reimport as OBJ, GLB, STL, PLY and JSON |
 | Local Babylon.js, WebGL2 and iframe examples | Captured mesh geometry, indexed and non-indexed triangle draws, and a nested scene |
 
-For AI generators such as Meshy, Tripo, Hyper3D Rodin, Hunyuan 3D and 3D AI Studio, open the actual generated model. A gallery thumbnail or video may contain only an image or video stream. Signed-in generation workflows remain unverified.
+For AI generators such as Meshy, Tripo, Hyper3D Rodin, Hunyuan 3D and 3D AI Studio, open the actual generated model. A gallery thumbnail or video may contain only an image or video stream. Meshy preview was tested in Brave on a scene with 3,616,276 faces and an 8192 × 8192 texture. Other signed-in generator workflows remain unverified.
 
 ## Permissions and storage
 

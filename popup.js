@@ -1,4 +1,5 @@
 let activeTabId = null;
+let isMeshy = false;
 let currentModels = [];
 let currentFilter = 'ALL';
 
@@ -16,6 +17,14 @@ const ripCanvasBtn = document.getElementById('ripCanvasBtn');
 
 const captureStatus = document.getElementById('captureStatus');
 
+function openScene(mode) {
+  const params = new URLSearchParams({ sourceTab: activeTabId, scene: mode });
+  return chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html?' + params) });
+}
+
+document.getElementById('previewScene').addEventListener('click', () => openScene('preview'));
+document.getElementById('saveScene').addEventListener('click', () => openScene('download'));
+
 function openViewer(model) {
   const params = new URLSearchParams({
     modelUrl: model.url, name: model.filename, format: model.format, sourceTab: activeTabId, frame: model.frameId || 0
@@ -25,6 +34,7 @@ function openViewer(model) {
 
 ripCanvasBtn.addEventListener('click', async () => {
   if (!activeTabId || ripCanvasBtn.disabled) return;
+  if (isMeshy) return openScene('preview');
   const original = ripCanvasBtn.innerHTML;
   ripCanvasBtn.disabled = true;
   ripCanvasBtn.textContent = 'Capturing…';
@@ -50,6 +60,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   try {
     const url = new URL(tab.url);
+    isMeshy = /(^|\.)meshy\.ai$/i.test(url.hostname);
+    if (isMeshy) {
+      document.getElementById('liveScene').hidden = false;
+      ripCanvasBtn.hidden = true;
+      ripCanvasBtn.style.display = 'none';
+    }
     pageDomainEl.textContent = url.hostname || 'Local Page';
   } catch (e) {
     pageDomainEl.textContent = 'Active Page';
@@ -69,7 +85,12 @@ async function loadTabModels() {
   const tabId = activeTabId;
   const response = await chrome.runtime.sendMessage({ type: 'GET_TAB_MODELS', tabId });
   if (tabId === activeTabId && response?.models) {
-    currentModels = response.models;
+    // Ignore old 2.0.0 records derived from Meshy agent metadata.
+    currentModels = response.models.filter(model => {
+      if (!isMeshy || model.discoveredVia !== 'Page response') return true;
+      const url = new URL(model.url);
+      return !(/(^|\.)meshy\.ai$/i.test(url.hostname) && url.pathname.startsWith('/agent/'));
+    });
     renderModels();
   }
 }
@@ -112,10 +133,12 @@ function filteredModels() {
 
 function renderModels() {
   totalCountBadgeEl.textContent = currentModels.length;
+  totalCountBadgeEl.hidden = isMeshy && !currentModels.length;
+  document.querySelector('.controls-bar').hidden = isMeshy && !currentModels.length;
   const filtered = filteredModels();
   if (filtered.length === 0) {
     modelsListEl.innerHTML = '';
-    emptyStateEl.style.display = 'flex';
+    emptyStateEl.style.display = isMeshy ? 'none' : 'flex';
     downloadAllBtn.disabled = true;
     return;
   }

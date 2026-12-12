@@ -138,7 +138,27 @@ function formatGeometryToThreeJSON(geom, modelName) {
 }
 
 // In-page direct execution ripper (Injected on-the-fly, works even without page refresh)
-function inPageDirectRip() {
+function inPageDirectRip(transferId) {
+  const meshViewer = /(^|\.)meshy\.ai$/i.test(location.hostname);
+  // Script results pass through JSON. Keep large buffers in the source frame until
+  // the inspector reads them, so the browser never serializes millions of numbers.
+  function finishCapture(geom) {
+    if (!transferId) return geom;
+    const positions = geom.verts instanceof Float32Array ? geom.verts : new Float32Array(geom.verts);
+    const uv = geom.uvs instanceof Float32Array ? geom.uvs : new Float32Array(geom.uvs || []);
+    const index = geom.faces instanceof Uint32Array ? geom.faces : new Uint32Array(geom.faces);
+    for (let i = 0; i < index.length; i++) index[i]--;
+    const texture = geom.textureDataUrl || '';
+    const blob = new Blob([positions, uv, index, texture]);
+    const timer = setTimeout(() => { delete window[transferId]; }, 180000);
+    window[transferId] = { blob, timer };
+    return {
+      success: true, source: geom.source, facesCount: index.length / 3,
+      flipY: geom.flipY, size: blob.size, positions: positions.length, uvs: uv.length, indices: index.length
+    };
+  }
+
+
   function isThree(obj) {
     if (!obj || typeof obj !== 'object') return false;
     if (obj instanceof Element || obj.nodeType || typeof obj.appendChild === 'function') return false;
@@ -340,6 +360,7 @@ function inPageDirectRip() {
     let faces = [];
     let textureDataUrl = null;
     let bestTextureScore = 0;
+    let flipY = false;
     let vOffset = 0;
 
     // 1. Gather all candidate meshes with strict visibility & name filters
@@ -367,6 +388,8 @@ function inPageDirectRip() {
       const geom = node.geometry;
       const pos = geom.getAttribute ? geom.getAttribute('position') : (geom.attributes ? geom.attributes.position : null);
       if (!pos || pos.count < 3 || node.isLine || node.isPoints || node.isSprite) return;
+      // The Meshy stage includes a floor and a backdrop, each a two-triangle quad.
+      if (meshViewer && pos.count === 4 && geom.index?.count === 6 && maxVertCount > 12) return;
       if (/^(shadow|ground|floor|grid|backdrop|outline|collider|depth)([_ .-]|$)/i.test(node.name)) return;
       candidateMeshes.push(node);
     });
@@ -394,6 +417,19 @@ function inPageDirectRip() {
       validMeshes.push(node);
     }
 
+    let indexOffset = 0;
+    if (transferId) {
+      let vertexCount = 0, indexCount = 0;
+      for (const { geometry } of validMeshes) {
+        const count = geometry.attributes.position.count;
+        vertexCount += count;
+        indexCount += geometry.index?.count ?? count;
+      }
+      verts = new Float32Array(vertexCount * 3);
+      uvs = new Float32Array(vertexCount * 2);
+      faces = new Uint32Array(indexCount);
+    }
+
     // 3. Extract vertices, UVs, and highest-resolution texture map from valid meshes
     for (const node of validMeshes) {
       const geom = node.geometry;
@@ -401,6 +437,7 @@ function inPageDirectRip() {
       if (!pos || !pos.count) continue;
       const vCount = pos.count;
 
+      let colorMap;
       // Extract Texture Map from material
       if (node.material) {
         const mats = Array.isArray(node.material) ? node.material : [node.material];
@@ -409,6 +446,7 @@ function inPageDirectRip() {
           for (const key of ['map', 'baseColorTexture', 'albedoMap', 'colorMap', 'diffuseMap']) {
             const tex = m[key] || (m.uniforms && m.uniforms[key] && m.uniforms[key].value);
             if (tex) {
+              colorMap ||= tex;
               const imgObj = tex.image || (tex.source && tex.source.data);
               if (imgObj) {
                 const w = imgObj.width || imgObj.naturalWidth || (imgObj.data ? imgObj.data.width : 0) || 512;
@@ -419,6 +457,7 @@ function inPageDirectRip() {
                   if (url) {
                     bestTextureScore = score;
                     textureDataUrl = url;
+                    flipY = tex.flipY === true;
                   }
                 }
               }
@@ -437,8 +476,11 @@ function inPageDirectRip() {
         } catch (e) {}
       }
 
-      const uvAttr = geom.getAttribute ? geom.getAttribute('uv') : (geom.attributes ? geom.attributes.uv : null);
-
+      const uvName = colorMap?.channel ? 'uv' + colorMap.channel : 'uv';
+      const uvAttr = geom.attributes?.[uvName] || geom.attributes?.uv;
+      // Bake the source UV transform, including scale and offsets for quantized glTF.
+      if (colorMap?.matrixAutoUpdate) colorMap.updateMatrix?.();
+      const transform = colorMap?.matrix?.elements;
       // Precision extraction: handles standard BufferAttribute, InterleavedBufferAttribute, and SkinnedMesh
       for (let i = 0; i < vCount; i++) {
         let x = 0, y = 0, z = 0;
@@ -472,11 +514,10 @@ function inPageDirectRip() {
           }
         }
 
-        verts.push(
-          Number.isFinite(x) ? x : 0,
-          Number.isFinite(y) ? y : 0,
-          Number.isFinite(z) ? z : 0
-        );
+        const vertex = vOffset + i;
+        verts[vertex * 3] = Number.isFinite(x) ? x : 0;
+        verts[vertex * 3 + 1] = Number.isFinite(y) ? y : 0;
+        verts[vertex * 3 + 2] = Number.isFinite(z) ? z : 0;
 
         // Extract UV coordinates (Texture mapping)
         let u = 0, v = 0;
@@ -499,7 +540,13 @@ function inPageDirectRip() {
             v = Math.max(-1, array[start + 1] / max);
           }
         }
-        uvs.push(Number.isFinite(u) ? u : 0, Number.isFinite(v) ? v : 0);
+        if (transform) {
+          const tx = transform[0] * u + transform[3] * v + transform[6];
+          v = transform[1] * u + transform[4] * v + transform[7];
+          u = tx;
+        }
+        uvs[vertex * 2] = Number.isFinite(u) ? u : 0;
+        uvs[vertex * 2 + 1] = Number.isFinite(v) ? v : 0;
       }
 
       const idxAttr = geom.getIndex ? geom.getIndex() : geom.index;
@@ -515,23 +562,27 @@ function inPageDirectRip() {
         const a = indexAt(i), b = indexAt(i + 1), c = indexAt(i + 2);
         if (a >= 0 && a < vCount && b >= 0 && b < vCount && c >= 0 && c < vCount) {
           const base = vOffset + 1;
-          faces.push(a + base, (mirrored ? c : b) + base, (mirrored ? b : c) + base);
+          faces[indexOffset++] = a + base;
+          faces[indexOffset++] = (mirrored ? c : b) + base;
+          faces[indexOffset++] = (mirrored ? b : c) + base;
         }
       }
       vOffset += vCount;
     }
 
-    if (faces.length >= 3) {
-      return {
+    if (indexOffset >= 3) {
+      if (transferId) faces = faces.subarray(0, indexOffset);
+      return finishCapture({
         success: true,
         verts,
         uvs,
         faces,
         textureDataUrl,
+        flipY,
         vertsCount: Math.round(verts.length / 3),
         facesCount: Math.round(faces.length / 3),
         source: 'Three.js Scene Graph'
-      };
+      });
     }
   }
 
@@ -561,7 +612,7 @@ function inPageDirectRip() {
         else faces.push(index(i), index(i + 2), index(i + 1));
       }
     }
-    if (faces.length) return { success: true, verts, uvs, faces, facesCount: faces.length / 3, source: 'Babylon.js' };
+    if (faces.length) return finishCapture({ success: true, verts, uvs, faces, facesCount: faces.length / 3, source: 'Babylon.js' });
   }
 
   // Raw WebGL has no scene graph. Use object-space triangles from the largest visible canvas.
@@ -603,9 +654,72 @@ function inPageDirectRip() {
         if (a && b && c) faces.push(a, b, c);
       }
     }
-    if (faces.length) return { success: true, verts, faces, facesCount: faces.length / 3, source: 'WebGL triangles' };
+    if (faces.length) return finishCapture({ success: true, verts, faces, facesCount: faces.length / 3, source: 'WebGL triangles' });
   }
   return { success: false };
+}
+
+// Transfer a snapshot to the inspector in bounded chunks. Source objects are
+// frame-specific and expire even when the inspector closes during a transfer.
+async function readLiveScene(tabId, onProgress) {
+  if (!Number.isInteger(tabId) || tabId <= 0) throw new Error('Open the extension on a model page.');
+  const transferId = '__model_' + crypto.randomUUID();
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, world: 'MAIN', func: inPageDirectRip, args: [transferId]
+  });
+  const available = frames.filter(frame => frame.result?.success);
+  available.sort((a, b) => b.result.facesCount - a.result.facesCount);
+  if (!available.length) throw new Error('Open the 3D model, rotate it once and retry. Reload the model page if the extension was just updated.');
+  const { frameId, result } = available[0];
+  try {
+    const { positions, uvs, indices, size, source } = result;
+    const textureStart = (positions + uvs + indices) * 4;
+    if (!Number.isSafeInteger(size) || size < textureStart || size > 512 * 1024 * 1024 ||
+        positions % 3 || indices % 3 || (uvs && uvs !== positions / 3 * 2)) {
+      throw new Error('The scene is too large or its geometry is invalid.');
+    }
+    const bytes = new Uint8Array(size);
+    const step = 3 * 1024 * 1024;
+    for (let offset = 0; offset < size; offset += step) {
+      onProgress(Math.floor(100 * offset / size));
+      const [part] = await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [frameId] }, world: 'MAIN',
+        args: [transferId, offset, step],
+        func: async (id, start, length) => {
+          const blob = window[id]?.blob;
+          if (!blob) return null;
+          return new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob.slice(start, start + length));
+          });
+        }
+      });
+      if (!part?.result) throw new Error('Source tab changed during capture. Reopen the model and retry.');
+      const chunk = Uint8Array.fromBase64 ? Uint8Array.fromBase64(part.result) :
+        Uint8Array.from(atob(part.result), ch => ch.charCodeAt(0));
+      if (chunk.length !== Math.min(size - offset, step)) throw new Error('Incomplete model data. Retry capture.');
+      bytes.set(chunk, offset);
+    }
+    return {
+      positions: new Float32Array(bytes.buffer, 0, positions),
+      uvs: new Float32Array(bytes.buffer, positions * 4, uvs),
+      indices: new Uint32Array(bytes.buffer, (positions + uvs) * 4, indices),
+      flipY: result.flipY,
+      texture: new TextDecoder().decode(bytes.subarray(textureStart)),
+      source
+    };
+  } finally {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: available.map(frame => frame.frameId) },
+      world: 'MAIN', args: [transferId],
+      func: id => {
+        clearTimeout(window[id]?.timer);
+        delete window[id];
+      }
+    }).catch(() => {});
+  }
 }
 
 async function captureScene(tabId) {

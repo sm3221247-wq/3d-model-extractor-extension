@@ -140,6 +140,9 @@
 
   function reportUrl(value, format, mimeType) {
     if (typeof value !== 'string' || !value || value.length > 16384) return;
+    // Meshy JSON lists bare filenames and storage keys, including tasks/.../output/model.glb.
+    // Only report actual URLs here. Network observations still catch resolved requests.
+    if (/(^|\.)meshy\.ai$/i.test(location.hostname) && !/^(https?:)?\/\//i.test(value)) return;
     if (!/^(https?:\/\/|\/|\.{1,2}\/|file:\/\/)/i.test(value) && !/^[^\s?#]+\.\w{2,8}([?#]|$)/.test(value)) return;
     try {
       const url = new URL(value, document.baseURI);

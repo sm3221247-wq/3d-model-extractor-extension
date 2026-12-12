@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Universal 3D Model Extractor",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Find downloadable 3D files on web pages, capture supported 3D scenes and inspect models locally.",
   "permissions": [
     "webRequest",

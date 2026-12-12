@@ -366,17 +366,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const sourceTabId = Number(params.get('sourceTab'));
   btnExtractActiveCanvas.hidden = !sourceTabId;
-  btnExtractActiveCanvas.addEventListener('click', async () => {
+  async function previewScene(download = false) {
     btnExtractActiveCanvas.disabled = true;
+    noticeOverlay.style.display = 'none';
+    loadingSpinner.style.display = 'flex';
+    spinnerText.textContent = 'Reading the visible model…';
     try {
-      const model = await captureScene(sourceTabId);
-      await loadModelFromUrl(model.url, model.format, model.filename);
+      const snapshot = await readLiveScene(sourceTabId, percent => {
+        spinnerText.textContent = 'Loading geometry · ' + percent + '%';
+      });
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(snapshot.positions, 3));
+      geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1));
+      if (snapshot.uvs.length) geometry.setAttribute('uv', new THREE.BufferAttribute(snapshot.uvs, 2));
+      const mesh = asMesh(geometry);
+      let textureFailed = false;
+      if (snapshot.texture && /^(data:image\/|https?:)/i.test(snapshot.texture)) {
+        spinnerText.textContent = 'Loading texture…';
+        try {
+          const texture = await new THREE.TextureLoader().loadAsync(snapshot.texture);
+          texture.flipY = Boolean(snapshot.flipY);
+          texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+          texture.encoding = THREE.sRGBEncoding;
+          mesh.material.map = texture;
+        } catch {
+          textureFailed = true;
+        }
+      }
+      const name = 'Scene_' + Date.now() + '.glb';
+      attachModel(mesh, 'Live mesh', name);
+      if (textureFailed) statTexture.textContent = 'Texture unavailable';
+      handleFlipYChange(Boolean(snapshot.flipY));
+      autoRotateToggle.checked = false;
+      btnFront.click();
+      camera.position.z = 5.3 / Math.min(1, camera.aspect);
+      controls.update();
+      urlDisplay.textContent = snapshot.source;
+      if (download) {
+        history.replaceState(null, '', 'viewer.html?sourceTab=' + sourceTabId + '&scene=preview');
+        exportSceneToGLB(mesh, name);
+      }
     } catch (error) {
       showError(error.message);
     } finally {
       btnExtractActiveCanvas.disabled = false;
     }
-  });
+  }
+  btnExtractActiveCanvas.addEventListener('click', () => previewScene());
+
   noticeOpenFileBtn.addEventListener('click', () => localFileInput.click());
 
   function showError(message, stats = {}) {
@@ -450,6 +487,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!/^(https?|file):/i.test(url)) throw new Error('Unsupported model address.');
         const response = await fetch(url);
         if (!response.ok) throw new Error('Download failed (HTTP ' + response.status + '). Rescan the source tab for a fresh link.');
+        if (response.headers.get('content-type')?.includes('text/html')) {
+          throw new Error('This link opens a web page. Use the visible scene to preview the model.');
+        }
         base = new URL('.', response.url || url).href;
         data = await response.arrayBuffer();
       }
@@ -833,6 +873,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const blob = new Blob([glbBuffer], { type: 'model/gltf-binary' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
         a.download = fileName;
         document.body.appendChild(a);
         a.click();
@@ -1131,7 +1172,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Initial Load
-  if (rawModelUrl) {
+  if (params.has('scene')) {
+    previewScene(params.get('scene') === 'download');
+  } else if (rawModelUrl) {
     urlDisplay.textContent = rawModelUrl;
     loadModelFromUrl(rawModelUrl, currentFormat, currentName);
   } else {
